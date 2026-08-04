@@ -109,3 +109,12 @@
 - 原因：避免公网暴露并简化私网 TLS。
 - 影响：不得启用 Tailscale Funnel 或开放公网应用端口。
 - 未来重新考虑条件：网络安全模型经正式批准发生变化。
+
+## D-013：使用 sqlite3、请求内短连接和编号式前向 SQL migration
+
+- 状态：已接受
+- 背景：M1 需要可靠持久化、可重复 schema 初始化和可替换的测试数据库，同时保持单用户、单 worker 部署简单。
+- 决策：后端使用 Python 标准库 `sqlite3` 和直接读取函数；每次读取操作打开一个统一配置的短连接并在结束时关闭。业务读取和 schema status 使用 SQLite URI `mode=rw`，只打开已有文件；仅 migration runner 使用 `mode=rwc` 创建数据库。由多个相关 SELECT 组装的响应在同一连接内使用显式 read transaction，保证来自同一 snapshot。生产 schema 由 `backend/migrations/` 中严格连续编号的前向 SQL migration 管理，应用 lifespan 启动时应用待执行版本并记录到 `schema_migrations`。
+- 原因：当前四实体和只读 API 不需要 ORM、session 框架或通用数据访问分层；显式 SQL 更容易核验外键、约束、事务和测试路径。
+- 影响：所有连接统一启用外键、文件数据库 WAL 和有限 `busy_timeout`；读取期间数据库文件丢失会返回结构化错误，不会隐式创建替代文件。migration set 必须包含命名固定的初始版本，migration 失败回滚当前版本，不提供自动 down migration。四张核心表的日期、日内时间和 UTC 时间戳使用数据库可验证的 canonical 文本格式；测试使用临时文件数据库，测试环境解析到 `data/travel.db` 时立即拒绝。
+- 未来重新考虑条件：模型和查询复杂度出现经过测试证明的维护问题，且 ORM 或专用迁移工具能明确降低风险而不扩大运行与部署复杂度。

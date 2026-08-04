@@ -87,4 +87,4 @@ run_step "Backend API tests" run_backend pytest tests/api
 run_step "Backend static integration tests" run_backend pytest tests/integration
 run_step "Same-origin production smoke test" run_backend python ../scripts/smoke_production.py
 
-printf '\nAll M0 verification steps passed.\n'
+printf '\nAll configured verification steps passed.\n'

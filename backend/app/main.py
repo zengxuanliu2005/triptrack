@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from html.parser import HTMLParser
@@ -14,7 +16,10 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.staticfiles import StaticFiles
 
+from app.api.errors import register_error_handlers
+from app.api.read import register_read_routes
 from app.config import Settings
+from app.db.migrations import migrate_database
 from app.version import APP_VERSION
 
 FRONTEND_ASSETS_PATH = "/assets"
@@ -467,6 +472,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         assets_dir,
     )
 
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        migration_status = migrate_database(
+            current_settings.database_path,
+            busy_timeout_ms=current_settings.database_busy_timeout_ms,
+            require_temporary=current_settings.app_env.casefold() == "test",
+        )
+        application.state.migration_status = migration_status
+        yield
+
     application = FastAPI(
         title="TripTrack API",
         version=APP_VERSION,
@@ -474,8 +489,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/api/openapi.json",
         redoc_url=None,
         swagger_ui_oauth2_redirect_url=None,
+        lifespan=lifespan,
     )
     application.state.frontend_ready = frontend_ready
+    application.state.settings = current_settings
+    register_error_handlers(application)
 
     @application.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
@@ -484,6 +502,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             service="triptrack",
             version=APP_VERSION,
         )
+
+    register_read_routes(application)
 
     if frontend_ready:
         application.mount(

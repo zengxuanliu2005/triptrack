@@ -8,6 +8,7 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FRONTEND_DIST_DIR = REPOSITORY_ROOT / "frontend" / "dist"
 PRODUCTION_DATABASE_PATH = (REPOSITORY_ROOT / "data" / "travel.db").resolve()
+DEFAULT_DATABASE_BUSY_TIMEOUT_MS = 5_000
 
 
 def _repository_relative_path(raw_path: str) -> Path:
@@ -23,6 +24,8 @@ class Settings:
     app_host: str
     app_port: int
     frontend_dist_dir: Path
+    database_path: Path
+    database_busy_timeout_ms: int
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -35,6 +38,22 @@ class Settings:
         if not 1 <= app_port <= 65535:
             raise ValueError("APP_PORT must be between 1 and 65535")
 
+        raw_busy_timeout = os.environ.get(
+            "DATABASE_BUSY_TIMEOUT_MS",
+            str(DEFAULT_DATABASE_BUSY_TIMEOUT_MS),
+        )
+        try:
+            database_busy_timeout_ms = int(raw_busy_timeout)
+        except ValueError as error:
+            raise ValueError(
+                "DATABASE_BUSY_TIMEOUT_MS must be an integer"
+            ) from error
+
+        if not 1 <= database_busy_timeout_ms <= 60_000:
+            raise ValueError(
+                "DATABASE_BUSY_TIMEOUT_MS must be between 1 and 60000"
+            )
+
         return cls(
             app_env=os.environ.get("APP_ENV", "development"),
             app_host=os.environ.get("APP_HOST", "127.0.0.1"),
@@ -45,6 +64,13 @@ class Settings:
                     str(DEFAULT_FRONTEND_DIST_DIR),
                 )
             ),
+            database_path=_repository_relative_path(
+                os.environ.get(
+                    "DATABASE_PATH",
+                    str(PRODUCTION_DATABASE_PATH),
+                )
+            ),
+            database_busy_timeout_ms=database_busy_timeout_ms,
         )
 
 

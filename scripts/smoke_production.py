@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
@@ -12,7 +13,10 @@ FRONTEND_DIST_DIR = REPOSITORY_ROOT / "frontend" / "dist"
 
 sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.config import Settings  # noqa: E402
+from app.config import (  # noqa: E402
+    DEFAULT_DATABASE_BUSY_TIMEOUT_MS,
+    Settings,
+)
 from app.main import (  # noqa: E402
     FRONTEND_ASSETS_PREFIX,
     _normalize_resource_url,
@@ -29,6 +33,10 @@ def require(condition: bool, message: str) -> None:
 
 
 def main() -> None:
+    temporary_directory = TemporaryDirectory(
+        prefix="triptrack-production-smoke-"
+    )
+    temporary_path = Path(temporary_directory.name)
     require(
         (FRONTEND_DIST_DIR / "index.html").is_file(),
         "frontend/dist/index.html is missing; run the frontend build first",
@@ -71,6 +79,8 @@ def main() -> None:
         app_host="127.0.0.1",
         app_port=8000,
         frontend_dist_dir=FRONTEND_DIST_DIR,
+        database_path=temporary_path / "travel.db",
+        database_busy_timeout_ms=DEFAULT_DATABASE_BUSY_TIMEOUT_MS,
     )
     application = create_app(settings)
     require(
@@ -83,6 +93,10 @@ def main() -> None:
     )
 
     with TestClient(application) as client:
+        require(
+            application.state.migration_status.current_version == 1,
+            "the production app did not migrate its isolated database",
+        )
         health = client.get("/api/health")
         require(health.status_code == 200, "/api/health did not return 200")
         health_payload = health.json()
@@ -96,6 +110,19 @@ def main() -> None:
             "/api/health returned an unexpected payload",
         )
         require(bool(health_payload["version"]), "/api/health version was empty")
+
+        trips = client.get("/api/trips")
+        require(
+            trips.status_code == 200 and trips.json() == [],
+            "the empty production smoke database did not return an empty trip list",
+        )
+        invalid_trip = client.get("/api/trips/not-a-uuid")
+        require(
+            invalid_trip.status_code == 422
+            and invalid_trip.json().get("error", {}).get("code")
+            == "validation_error",
+            "the read API did not return the structured validation error",
+        )
 
         openapi = client.get("/api/openapi.json")
         require(openapi.status_code == 200, "/api/openapi.json did not return 200")
@@ -254,6 +281,12 @@ def main() -> None:
     print("PASS disabled Swagger OAuth redirect")
     print("PASS real Vite build has only external or verified /assets/ resources")
     print("PASS built JS/CSS assets and missing-asset 404 boundary")
+    print("PASS production smoke used an isolated temporary SQLite database")
+    temporary_directory.cleanup()
+    require(
+        not temporary_path.exists(),
+        "the production smoke temporary database directory was not cleaned",
+    )
 
 
 if __name__ == "__main__":

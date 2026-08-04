@@ -1,297 +1,265 @@
 # TripTrack 项目状态
 
-- 当前日期：2026-07-30
-- 当前阶段：Iteration 1 — M0 已完成
+- 当前日期：2026-08-04
+- 当前阶段：Iteration 1 — M1 已完成 review 加固并通过自动验证
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
-- Git 状态摘要：M0 开始时工作区干净；本轮开始与结束时均只有预期的 M0
-  未提交修改，没有发现任务外修改。
-- 当前技术基线：可运行。前后端开发模式、production build、FastAPI 同源提供和统一验证入口均已建立。
+- 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
+- Git 状态摘要：M1 开始时工作区干净；当前只有本里程碑预期的未提交修改，没有发现任务外修改。
+- 当前技术基线：M0 production 路由和 frontend readiness 合同保持不变；核心 SQLite 持久化、首版 migration 和只读业务 API 已建立，并完成 6 条数据安全 review finding 及后续 hour=24 定向 finding 的修复。
 
-## M0 完成状态
+## M1 完成状态
 
-`docs/PLAN_ITERATION_1.md` 的 M0“最小脚手架与验证基线”已完成：
+`docs/PLAN_ITERATION_1.md` 的 M1“核心持久化与基础读取 API”已完成：
 
-- React + TypeScript + Vite 最小应用壳可运行。
-- 页面显示 TripTrack、开发基线说明和后端健康状态。
-- 前端调用 `GET /api/health`，可显示正在检查、后端正常和后端不可达。
-- Vite 将 `/api` 代理到本地 FastAPI。
-- Vite production `base` 显式固定为 `/`；M0 只支持部署在站点根路径，
-  readiness 会拒绝依赖当前客户端路由深度的 route-relative 资源 URL。
-- FastAPI application factory、单 worker 启动入口和最小健康 API 已建立。
-- FastAPI 在 application factory 创建时一次性快照 `frontend/dist/`、
-  `index.html` 和 `assets/` 的完整性；入口必须包含本地 `/assets/` module
-  脚本；资源型 HTML 属性只允许外部 URL 或根绝对 `/assets/...`，所有本地
-  资源都必须安全映射到非空、可读普通文件。其他本地 URL 会拒绝整个构建。
-  只有完整构建才提供静态资源和 SPA fallback，该状态在应用实例生命周期中
-  不动态改变。
-- production 必须先 build 再启动 FastAPI；若服务在 build 前已启动，
-  build 完成后必须重启服务。
-- `/assets` 是保留静态资源命名空间；现有 JS/CSS 使用正确 Content-Type
-  返回，缺失资源保持 404，不会被 SPA fallback 掩盖。
-- 未知 `/api/*` 的 GET、POST、PATCH 和 DELETE 均保持 API 404，不会被前端入口截获。
-- 已禁用未使用的 Swagger OAuth redirect；API 文档和 OpenAPI 均位于 `/api` 下。
-- FastAPI application metadata、OpenAPI、健康检查与 `pyproject.toml` 使用
-  同一个已验证的 M0 应用版本。
-- 启动时前端构建缺失或不完整时，普通前端 GET/HEAD 返回结构化 503，
-  明确提示先 build 再重启，不暴露路径或栈信息。
-- 测试数据库路径入口只接受临时目录，并显式拒绝 `data/travel.db`。
-- 根级 `./scripts/verify.sh` 串行运行全部 M0 验证，所有 uv 命令使用
-  `--no-sync`，不安装或同步依赖、不操作 Git、不启动驻留服务。
-- 根级 `.gitignore` 忽略任意层级 `.env` 和 `.env.*`，并明确保留任意层级
-  `.env.example`。
-- 没有创建数据库、业务表、业务模型、业务 API 或业务页面。
+- 使用 Python 标准库 `sqlite3`，没有引入 ORM、repository、service 或新的依赖。
+- 建立 `Trip`、`Day`、`Place` 和 `ItineraryItem` 四个核心实体。
+- 建立 `schema_migrations` 和严格连续编号的前向 SQL migration。
+- 应用 lifespan 启动时迁移数据库；仅调用 `create_app()` 或导入模块不会创建 `data/travel.db`。
+- migration runner 独占可创建文件的 SQLite URI `mode=rwc` 连接；业务读取和 migration status 只使用 `mode=rw` 打开已有数据库，文件丢失时不会创建替代空库。
+- migration discovery 要求目录存在且为目录、至少一个合法文件、精确包含 `0001_core_schema.sql` 且版本连续；启动结束还会核验四张核心业务表。
+- 数据库路径由 `Settings.database_path` 集中管理，默认是 `data/travel.db`。
+- 数据库父目录不存在时由启动迁移安全创建。
+- 每个读取操作使用一个统一配置的短连接，结束后关闭；单日行程、行程项详情和 trip-days 等多查询响应使用显式 read transaction 和同一 SQLite snapshot。
+- 每个连接启用 `foreign_keys=ON`、文件数据库 WAL 和有限 `busy_timeout`。
+- 测试环境解析到仓库 `data/travel.db` 时立即拒绝。
+- 建立 Pydantic 读取 schema，UUID、date、time 和 UTC-aware datetime 使用稳定 JSON 序列化。
+- 建立结构化业务错误：`not_found`、`validation_error`、`database_unavailable`、`data_integrity` 和 `conflict`；持久化坏行不会绕过错误合同。
+- 新增九个 GET 读取路由，没有新增 POST、PATCH、PUT 或 DELETE。
+- 前端代码、页面、依赖和锁文件均未修改。
 
-## 创建和修改的文件
+## M1 review finding 处理
 
-### 根目录与数据占位
+| Finding | 处理结果 |
+| --- | --- |
+| 读取操作可在数据库文件丢失后创建空数据库 | 读取和 status 改用 SQLite URI `mode=rw`；只有 migration runner 使用 `mode=rwc`。删除临时数据库后的 GET 返回脱敏结构化 500，路径保持不存在。 |
+| migrations 目录缺失或为空时应用仍可启动 | discovery 拒绝缺失、非目录、空目录、非法文件名、缺少指定 0001 或不连续编号；lifespan 传播失败，`/api/health` 不会进入可服务状态。 |
+| 日期和时间 CHECK 接受 parser `NULL` | `0001` 对日期和时间同时要求 parser 非 `NULL`，并用规范化结果严格等于原值。 |
+| 单日行程由不同 SQLite snapshot 拼装 | 对实际多查询读取显式 `BEGIN DEFERRED`，成功 `COMMIT`、异常 `ROLLBACK`；WAL 并发测试证明旧 snapshot 不与新顺序或 Place 混合。 |
+| 持久化坏行的 Pydantic 错误返回非结构化 500 | 在 row-to-model 边界集中捕获 `ValidationError`，映射为脱敏 `500 data_integrity`，`retryable=false`。 |
+| 四表时间戳未在数据库层强制 UTC aware canonical 格式 | 四表 `created_at`、`updated_at` 均要求严格 UTC `Z` 格式、SQLite parser 非 `NULL`、`strftime` 回写一致，并要求 `updated_at >= created_at`。 |
+| SQLite 可接受 hour=24，timestamp CHECK 未显式限定小时域 | parser 和 canonical 回写不能代替明确的小时域约束；四表的 `created_at`、`updated_at` 均增加严格文本 GLOB，小时只允许 `00`—`23`，不会把非数字转换为 0。 |
 
-- `.gitignore`
+## 数据模型
+
+### Trip
+
+- 字段：`id`、`name`、`summary`、`start_date`、`end_date`、`timezone`、`created_at`、`updated_at`。
+- 约束：非空名称、严格 `YYYY-MM-DD` 日历日期、开始日期不晚于结束日期、非空 timezone。
+
+### Day
+
+- 字段：`id`、`trip_id`、`date`、`title`、`summary`、`position`、`order_version`、`created_at`、`updated_at`。
+- 约束：Trip 外键；date 为严格 `YYYY-MM-DD` 日历日期；同一 Trip 的 date 和 position 分别唯一；position 和 order_version 非负。
+- 删除行为：删除 Trip 会级联删除其 Day。
+
+### Place
+
+- 字段：`id`、`name`、`type`、`address`、`longitude`、`latitude`、`amap_poi_id`、`navigation_note`、`description`、`needs_location_review`、`created_at`、`updated_at`。
+- 约束：名称和类型非空；经纬度同时为空或同时存在；经度范围 `-180..180`，纬度范围 `-90..90`；`needs_location_review` 默认 true。
+
+### ItineraryItem
+
+- 字段：`id`、`day_id`、可空 `place_id`、`title`、`item_type`、`position`、`planned_start`、`planned_end`、`duration_minutes`、`time_mode`、`priority`、`status`、`description`、`user_note`、`rating`、`skip_reason`、`actual_duration_minutes`、`created_at`、`updated_at`。
+- 受限值：
+  - `time_mode`：`fixed`、`suggested`、`flexible`
+  - `priority`：`core`、`optional`
+  - `status`：`planned`、`completed`、`skipped`
+- 约束：标题和 item_type 非空；同一 Day 的 position 唯一且非负；时长非负；rating 为空或 1—5；计划时间严格使用 `HH:MM:SS` 且结束不早于开始，parser `NULL` 不能通过 CHECK。
+- 删除行为：删除 Day 会级联删除其项目；删除项目不删除 Place；仍被项目引用的 Place 受 `ON DELETE RESTRICT` 保护。
+
+所有四张业务表的 `created_at`、`updated_at` 严格使用 `YYYY-MM-DDTHH:MM:SS.sssZ`；默认值、数据库 CHECK 与 API schema 使用同一 UTC 合同，非 UTC offset、naive 或任意文本均拒绝。SQLite 会接受部分 hour=24 写法，因此 CHECK 还以严格 GLOB 显式限制小时为 `00`—`23`，并继续保证 `updated_at` 不早于 `created_at`。
+
+## Migration
+
+- migration 表：`schema_migrations`
+- 当前版本：`0001`
+- 文件：`backend/migrations/0001_core_schema.sql`
+- migration runner：
+  - discovery 要求目录存在且为目录，并精确包含 `0001_core_schema.sql`
+  - 文件名必须为 `NNNN_descriptive_name.sql`
+  - 版本必须从 0001 开始且连续
+  - 已应用版本必须与现有文件名称和连续前缀一致
+  - 单个 migration 的 schema 变化和版本登记处于同一事务
+  - 失败时回滚当前 migration
+  - 重复启动只检查并跳过已应用版本
+  - 可通过 `get_migration_status()` 查询 current/latest/applied versions
+  - status 只打开已有数据库，不创建文件
+  - 完成后核验 `trips`、`days`、`places`、`itinerary_items` 均存在
+  - 不自动删除表，不提供 down migration
+- M1 只创建 `trips`、`days`、`places`、`itinerary_items`；没有创建 DayNote、AlternativeItem 或路线表。
+
+## API 路径
+
+- `GET /api/trips`
+- `GET /api/trips/current`
+- `GET /api/trips/{trip_id}`
+- `GET /api/trips/{trip_id}/days`
+- `GET /api/days/{day_id}`
+- `GET /api/days/{day_id}/itinerary`
+- `GET /api/places`
+- `GET /api/places/{place_id}`
+- `GET /api/itinerary-items/{item_id}`
+
+稳定排序：
+
+- Trip：`start_date, end_date, id`
+- Day：`position, date, id`
+- Place：`name, id`
+- ItineraryItem：`position, id`
+
+`GET /api/days/{day_id}/itinerary` 返回权威 `order_version`、Day 和已排序项目；项目内可包含 Place，且无地点任务返回 `place_id=null`、`place=null`。
+
+Iteration 1 当前只有一个旅行的使用边界。`/api/trips/current` 在空库返回结构化 404；数据库意外存在多个 Trip 时返回结构化 409，而不是任意选择。
+
+## 错误响应
+
+M1 业务路由使用：
+
+```json
+{
+  "error": {
+    "code": "not_found",
+    "message": "Day not found",
+    "retryable": false
+  }
+}
+```
+
+- 无资源：404 `not_found`
+- 非法 UUID：422 `validation_error`，保留字段位置、消息和错误类型
+- 多 Trip 无法唯一选择 current：409 `conflict`
+- SQLite 打开、配置或查询失败：500 `database_unavailable`，`retryable=true`
+- 持久化行无法通过公开 schema 解码：500 `data_integrity`，`retryable=false`
+- 数据库错误不返回 SQL、文件路径或栈信息
+
+M0 健康响应、默认 API 404/405、frontend unavailable 503、SPA fallback 和静态资源错误结构保持原样。
+
+## 数据库和测试隔离
+
+- 自动测试只使用 pytest `tmp_path` 下的文件型 SQLite，不使用 `:memory:`。
+- TestClient lifespan、API fixture 和 production smoke 都显式注入临时数据库路径。
+- 测试在 lifespan 后删除临时数据库并再次 GET，确认 existing-file 连接不重建文件；status 查询同样不创建缺失数据库。
+- 两个临时数据库互不共享数据。
+- 临时目录可在连接关闭后完整清理。
+- session 级保护夹具记录 `data/` 树的路径和元数据，并在测试结束断言完全一致。
+- 显式测试确认 `require_temporary=True` 拒绝 `data/travel.db`。
+- production smoke 使用 `TemporaryDirectory`，完成后检查目录已删除。
+- API 重启测试对同一临时数据库创建两次 application lifecycle，前后 JSON 完全一致。
+- WAL 并发测试使用确定性 hook 在 Day 首次 SELECT 后提交重排和 Place 更新，确认当前响应保持旧 snapshot，下一请求看到完整新 snapshot。
+- 没有自动创建或修改 `data/travel.db`。
+- `data/uploads/` 和 `data/backups/` 没有变化。
+
+## 新增和修改文件
+
+### 新增
+
+- `backend/app/api/__init__.py`
+- `backend/app/api/errors.py`
+- `backend/app/api/read.py`
+- `backend/app/db/__init__.py`
+- `backend/app/db/connection.py`
+- `backend/app/db/migrations.py`
+- `backend/app/db/queries.py`
+- `backend/app/models/__init__.py`
+- `backend/app/models/core.py`
+- `backend/migrations/0001_core_schema.sql`
+- `backend/tests/api/test_days_read.py`
+- `backend/tests/unit/test_database.py`
+- `backend/tests/unit/test_migrations.py`
+
+### 修改
+
 - `.env.example`
 - `README.md`
-- `data/.gitkeep`
-- `data/uploads/.gitkeep`
-- `data/backups/.gitkeep`
-
-### 前端
-
-- `frontend/package.json`
-- `frontend/package-lock.json`
-- `frontend/index.html`
-- `frontend/eslint.config.js`
-- `frontend/tsconfig.json`
-- `frontend/tsconfig.app.json`
-- `frontend/tsconfig.node.json`
-- `frontend/vite.config.ts`
-- `frontend/vitest.config.ts`
-- `frontend/src/vite-env.d.ts`
-- `frontend/src/main.tsx`
-- `frontend/src/App.tsx`
-- `frontend/src/App.test.tsx`
-- `frontend/src/styles.css`
-
-### 后端
-
-- `backend/.python-version`
-- `backend/pyproject.toml`
-- `backend/uv.lock`
-- `backend/app/__init__.py`
-- `backend/app/__main__.py`
 - `backend/app/config.py`
 - `backend/app/main.py`
-- `backend/app/version.py`
 - `backend/tests/conftest.py`
-- `backend/tests/unit/test_test_database_safety.py`
-- `backend/tests/unit/test_version.py`
-- `backend/tests/unit/test_frontend_readiness.py`
-- `backend/tests/api/test_health.py`
-- `backend/tests/integration/test_frontend_serving.py`
-
-### 验证
-
-- `scripts/verify.sh`
 - `scripts/smoke_production.py`
+- `scripts/verify.sh`
+- `docs/DECISIONS.md`
 - `docs/STATUS.md`
 
-## 实际安装的直接依赖
+## 依赖
 
-### Frontend production
+新增 production dependencies：无。
 
-- `react==19.2.8`
-- `react-dom==19.2.8`
+新增 development dependencies：无。
 
-### Frontend development
+使用现有 FastAPI/Pydantic、pytest/httpx2/ruff 和 Python 标准库 `sqlite3`。没有运行依赖安装或同步。
 
-- `typescript==6.0.3`
-- `vite==8.1.5`
-- `@vitejs/plugin-react==6.0.4`
-- `@types/react==19.2.17`
-- `@types/react-dom==19.2.3`
-- `@types/node==26.1.2`
-- `eslint==10.8.0`
-- `@eslint/js==10.0.1`
-- `typescript-eslint==8.65.0`
-- `eslint-plugin-react-hooks==7.1.1`
-- `globals==17.8.0`
-- `vitest==4.1.10`
-- `jsdom==30.0.1`
-- `@testing-library/react==16.3.2`
+锁文件 SHA-256 与 M0 基线一致：
 
-### Backend production
-
-- `fastapi==0.141.1`
-- `uvicorn==0.52.0`
-
-### Backend development
-
-- `pytest==9.1.1`
-- `httpx2==2.9.1`
-- `ruff==0.16.0`
-
-Starlette 当前测试客户端要求 `httpx2>=2.0.0`；首轮使用 `httpx` 时出现弃用警告，因此在最终基线中改用 `httpx2` 并重新锁定、复测。
-
-## 数据库和 API 变化
-
-- 数据库：无。没有创建 `data/travel.db`、SQLite 业务配置、业务表或迁移。
-- 测试安全入口：`validate_test_database_path()` 只接受临时目录中的目标，并拒绝仓库生产路径。
-- API：新增 `GET /api/health`。
-- 稳定响应：`{"status":"ok","service":"triptrack","version":"0.0.0"}`。
-- 应用版本集中定义于 `backend/app/version.py`，并由测试确保与
-  `backend/pyproject.toml` 一致。
-- 健康响应不包含环境变量、路径、密钥、用户或数据库内容。
-
-## M0 代码审查修复
-
-| Review finding | 是否采纳 | 处理结果 |
-| --- | --- | --- |
-| 任意层级 mode-specific dotenv 未被忽略 | 是 | 使用 `.env`、`.env.*` 和 `!.env.example`；`git check-ignore --no-index` 覆盖根目录、前后端及未来嵌套目录 |
-| 未知非 GET API 路径错误返回 405 | 是 | 移除宽泛 GET catch-all，改为只处理非 API GET/HEAD 404 的 HTTP exception handler；未知 API 各方法保持 404 |
-| Swagger 注册非 `/api` OAuth redirect | 是 | 设置 `swagger_ui_oauth2_redirect_url=None`；路由表不再包含 `/docs/oauth2-redirect`，该路径按正常 SPA client route 处理 |
-| 健康检查缺少版本 | 是 | 增加集中式 `APP_VERSION`、Pydantic/TypeScript 字段、前后端测试和 production smoke 断言 |
-| verify 中 `uv run` 会隐式同步 | 是 | 所有验证调用改为 `uv run --no-sync`；增加前后端依赖预检和明确安装提示；README 区分首次安装与日常验证 |
-| SPA fallback 掩盖缺失静态资源 | 是 | 将 Vite 实际使用的 `/assets` 及其子路径排除在 SPA fallback 之外；现有资源仍由 `StaticFiles` 提供，缺失资源保持 404 |
-| OpenAPI metadata 未使用集中版本 | 是 | FastAPI 初始化显式传入 `version=APP_VERSION`；application、OpenAPI、health 与 `pyproject.toml` 版本由回归测试锁定一致 |
-| FastAPI 启动后才 build 会出现 index/assets 半完成状态 | 是 | application factory 创建时计算一次 `frontend_ready` 快照；完整构建才挂载 `/assets` 和启用 SPA，同一 app 不动态发现 late build，build 后重建 app 才整体恢复 |
-| `index.html` 与 `assets/` 目录存在时仍可能缺少入口引用的哈希资源 | 是 | 使用标准库 `HTMLParser` 提取资源型 URL 属性；至少要求一个本地 module 脚本入口，并校验所有本地 `/assets/` 引用存在、非空、可读且解析后仍位于 `dist/assets/` 内 |
-| 只检查 `script[src]` 与 `link[href]` 会遗漏其他资源元素 | 是 | 不再使用标签白名单；遍历所有标签的 `src`、`href`、`poster`、`data`、`xlink:href`、`srcset` 和 `imagesrcset`，未知标签也采用相同属性规则 |
-| 零字节入口或其他引用资源仍会被判定为 ready | 是 | 所有 index 引用的本地 assets 均必须是非符号链接普通文件、可读取且 `st_size > 0`；本地 module 入口脚本同样执行该检查 |
-| 在判断 `/assets` 前未按浏览器路径语义处理点路径 | 是 | 集中 URL 分类先分离 query/fragment、有限重复 percent decode，再拒绝点段、重复斜杠、反斜杠、控制字符和不安全编码；本地 asset 只接受根绝对 `/assets/` |
-| route-relative asset 在嵌套客户端路由刷新时解析到错误路径 | 是 | Vite 显式固定 `base="/"`；URL 分类在解码前要求本地引用原始 path 以 `/` 开头，拒绝 `assets/`、`./assets/`、`../assets/` 及其他 route-relative 形式 |
-| readiness 忽略 `/styles.css` 等 `/assets/` 外的根本地资源 | 是 | 删除 `LOCAL_NON_ASSET` 忽略状态；资源 URL 只保留 external、已验证的根绝对 `/assets/...` 和 invalid，其他本地引用一律使构建 unavailable |
-
-### 本轮新增或扩展的回归测试
-
-- 健康响应的版本字段非空，并与 `pyproject.toml` 一致。
-- `POST /api/health` 保持 405 JSON。
-- GET、POST、PATCH、DELETE 未知 `/api/not-found` 均为 404 JSON。
-- client route 的 GET/HEAD 返回 SPA，POST 保持 404 且不返回 SPA HTML。
-- 缺少 `frontend/dist` 时 GET 前端请求返回结构化 503。
-- `/docs/oauth2-redirect` 未注册且不能抢占 SPA；OpenAPI 和 API 文档仍位于 `/api`。
-- 前端拒绝缺少版本字段的健康响应。
-- production smoke 覆盖版本、API 方法矩阵、client route 方法边界和 OAuth redirect。
-- 实际 Vite 构建的 JS 与 CSS 资源返回 200、非空内容和对应
-  JavaScript/CSS Content-Type。
-- `GET /assets/missing.js` 与 `HEAD /assets/missing.css` 返回 404，
-  Content-Type 不是 HTML，响应不含 SPA 入口标记。
-- `/assets` 在 `frontend/dist` 缺失时仍保持静态资源 404；普通 client
-  route 保持明确 503，`/api/health` 不受影响。
-- `application.version`、OpenAPI `info.version`、health `version`、
-  `APP_VERSION` 和 `pyproject.toml` 项目版本完全一致且非空。
-- 启动时存在完整 build 时，root、client route、HEAD 和真实 assets 均可用，
-  缺失 asset 保持 404。
-- 启动时完全无 build、只有 index 或只有 assets 时，`frontend_ready` 均为
-  false；普通前端 GET/HEAD 返回 503，API health/404/405 保持原行为。
-- 完整构建中入口引用的哈希 JS/CSS 均存在时，root、client route 和两个资源
-  同时可用；缺失 JS、缺失 CSS、空 assets、仅有陈旧文件或没有本地脚本入口
-  时均拒绝构建。
-- 资源 URL 的 query 和 fragment 不影响磁盘校验；外部 HTTPS、protocol-relative
-  与 data URL 不触发网络访问，也不能代替必需的本地脚本入口。
-- 明文 `..`、百分号编码目录段和编码斜杠形式的路径逃逸均拒绝构建，即使
-  `assets` 外部的目标文件确实存在也不会读取。
-- app 启动时若缺少一个入口引用资源，补齐该文件后同一 app 的 root 与
-  client route 仍保持 503，`/assets` 仍未挂载；重新调用 application factory
-  后，root、client route 和所有引用资源才整体恢复为 200。
-- 无法按 UTF-8 安全读取的 `index.html` 会拒绝构建并返回明确 503。
-- 资源属性收集覆盖大小写不敏感的单 URL 与多候选 URL 属性；参数化验证
-  `img[src]`、`source[srcset]`、`video[poster]`、`object[data]`、SVG
-  `use[href/xlink:href]`、`imagesrcset` 及未知标签的资源属性。
-- 小型 `srcset` 解析器验证每个候选 URL，支持 `1x`/`2x`、`400w`/`800w`、
-  query、fragment 及 data URL；空候选、多 descriptor、非法 descriptor
-  或超出安全边界时保守拒绝构建。
-- 本地入口 JS、CSS、SVG 或图片任一为零字节时均拒绝构建且不挂载
-  `/assets`；文件补全后同一 app 仍保持 503，重建 app 才恢复。
-- URL 分类测试覆盖外部方案、protocol-relative URL、根绝对 `/assets/`、
-  `/assets/` 外的根本地 URL 和 route-relative URL 拒绝、单次和双重编码
-  点段、点段位于 `/assets` 之前、编码斜杠、反斜杠、控制字符、非法
-  percent escape 和长度上限。
-- 参数化回归确认 `assets/app.js`、`./assets/app.js` 和
-  `../assets/app.js` 不能作为入口，route-relative 图片和样式也会使构建
-  unavailable；合法根绝对构建在嵌套客户端路由继续返回 SPA 和根路径资源。
-- `/styles.css`、`/logo.svg`、`/favicon.ico` 和
-  `/manifest.webmanifest` 即使存在于临时 dist 根目录也会拒绝构建；
-  srcset 中任一 `/assets/` 外本地候选同样拒绝。
-- 含非法根本地引用的 app 启动后，即使重写 index，同一快照仍保持 503；
-  重新 create_app 且 index 只引用合格 `/assets/` 后才恢复 200。
-- production smoke 解析真实 Vite `dist/index.html`，断言本地构建资源均为
-  根绝对 `/assets/...`、逐项可返回非空 200，且真实构建仍被 readiness
-  接受。
-- `frontend/index.html` 没有默认 `/vite.svg`、favicon 或 manifest；
-  `frontend/public/` 不存在，因此无需删除或迁移默认根资源。源码入口
-  `/src/main.tsx` 由 Vite build 转换为 production `/assets/...`。
-- M0 明确不解析 `style` 属性、`style` 标签或 JavaScript 字符串中的 URL；
-  这些边界由函数注释和回归测试锁定。
+- `backend/uv.lock`：`16588d99d5e7fdace8cbe67b27fefe1bb9da605398b20e665843099363104f58`
+- `frontend/package-lock.json`：`1976dc24555fbb79cc091b117de254eda77091214f47d72c24a913ef7e4792fb`
 
 ## 自动验证结果
 
-| 命令 | 日期 | 最终结果 | 实际结果 |
+| 命令或场景 | 日期 | 结果 | 实际结果 |
 | --- | --- | --- | --- |
-| `cd frontend && npm run lint` | 2026-07-30 | 通过 | 退出码 0，无 warning |
-| `cd frontend && npm run typecheck` | 2026-07-30 | 通过 | 退出码 0，strict TypeScript 无错误 |
-| `cd frontend && npm run test` | 2026-07-30 | 通过 | 1 个文件、4 个测试通过 |
-| `cd frontend && npm run build` | 2026-07-30 | 通过 | Vite 8.1.5 构建成功，生成 `frontend/dist/` |
-| `cd backend && uv run --no-sync ruff check app tests ../scripts/smoke_production.py` | 2026-07-30 | 通过 | `All checks passed!` |
-| `cd backend && uv run --no-sync pytest tests/unit/test_frontend_readiness.py -q` | 2026-07-30 | 通过 | 51 个 srcset 解析与三态 URL 分类单元测试通过 |
-| `cd backend && uv run --no-sync pytest tests/integration/test_frontend_serving.py -q` | 2026-07-30 | 通过 | 57 个构建完整性、根本地资源拒绝、生命周期、嵌套路由与静态路由定向回归测试通过 |
-| `cd backend && uv run --no-sync pytest` | 2026-07-30 | 通过 | 119 个测试通过，无 warning |
-| `cd backend && uv run --no-sync pytest tests/api` | 2026-07-30 | 通过 | 7 个测试通过 |
-| `cd backend && uv run --no-sync pytest tests/integration` | 2026-07-30 | 通过 | 57 个测试通过 |
-| `cd backend && uv run --no-sync python ../scripts/smoke_production.py` | 2026-07-30 | 通过 | 真实 Vite build 只含 external 或已验证的根绝对 `/assets/...` 引用，所有本地引用均返回非空 200；版本、API/client 边界与缺失资源 404 断言通过 |
-| `./scripts/verify.sh` | 2026-07-30 | 通过 | 前端 4 项、后端 lint、55 unit、7 API、57 integration 与 production smoke 全部串行通过；未执行依赖同步 |
-| `git check-ignore --no-index ...` | 2026-07-30 | 通过 | 6 个 dotenv 路径被忽略，4 个 `.env.example` 路径被保留 |
-| `git diff --check` | 2026-07-30 | 通过 | 无空白错误 |
+| `cd backend && uv run --no-sync pytest tests/unit/test_migrations.py tests/unit/test_database.py tests/api/test_days_read.py` | 2026-07-30 | 通过 | 153 项 M1 migration、约束、existing-file、snapshot、错误脱敏和读取 API 测试通过 |
+| `cd backend && uv run --no-sync pytest tests/unit/test_database.py -q` | 2026-08-04 | 通过 | 185 项数据库测试通过；新增 72 个参数化用例覆盖四表两字段的非法/合法小时 INSERT、hour=24 UPDATE、默认值与 schema UTC 解码 |
+| `cd frontend && npm run lint` | 2026-08-04 | 通过 | 退出码 0，无 warning |
+| `cd frontend && npm run typecheck` | 2026-08-04 | 通过 | 退出码 0，strict TypeScript 无错误 |
+| `cd frontend && npm run test` | 2026-08-04 | 通过 | 1 个文件、4 个测试通过 |
+| `cd frontend && npm run build` | 2026-08-04 | 通过 | Vite 8.1.5 build 成功，生成根绝对 `/assets/` 资源 |
+| `cd backend && uv run --no-sync ruff check app tests ../scripts/smoke_production.py` | 2026-08-04 | 通过 | `All checks passed!` |
+| `cd backend && uv run --no-sync pytest` | 2026-08-04 | 通过 | 344 项测试通过 |
+| 临时目录空库 `migrate_database` → `get_migration_status` → 重复 `migrate_database` → `sqlite_master` schema 检查 | 2026-07-30 | 通过 | 首次、status 和重复结果均为版本 1；只存在 migration 表与四张核心业务表；临时目录自动清理 |
+| `cd backend && uv run --no-sync python ../scripts/smoke_production.py` | 2026-07-30 | 通过 | M0 同源路由/readiness 与 M1 临时数据库启动、读取和错误断言通过，临时目录已清理 |
+| `./scripts/verify.sh` | 2026-08-04 | 通过 | 前端 4 项、后端 lint、254 unit、33 API、57 integration 和 production smoke 全部通过；未同步依赖 |
+| `git diff --check` | 2026-08-04 | 通过 | 无空白错误 |
 
-验证前后锁文件 SHA-256 保持一致：
+### 实施中发现并修复的问题
 
-- `backend/uv.lock`：
-  `16588d99d5e7fdace8cbe67b27fefe1bb9da605398b20e665843099363104f58`
-- `frontend/package-lock.json`：
-  `1976dc24555fbb79cc091b117de254eda77091214f47d72c24a913ef7e4792fb`
+1. 首次 M1 定向测试中，`sqlite3.Row` 转换错误地迭代了值而非列名，导致 9 个 API 测试失败；改用 `dict(row)` 后定向测试 65/65 通过。
+2. 首次后端全量回归中，FastAPI `include_router()` 增加了一个没有 `.path` 的内部路由包装对象，违反冻结的 M0 路由表断言；改为直接注册九个 GET 路由，没有修改或降低 M0 测试，随后 184/184 通过。
+3. 定向 review 确认 6 条数据安全 finding；全部修复后新增 88 个参数化或场景测试，M1 定向测试由 65 增至 153，全量测试由 184 增至 272。
+4. 后续定向 review 发现 SQLite parser 可接受部分 hour=24 时间戳；四表两字段增加显式 `00`—`23` GLOB，并新增 48 个非法 INSERT、16 个 hour=24 UPDATE 和 8 个合法边界读取用例。数据库定向测试增至 185 项，全量测试增至 344 项。
 
-### 首轮失败与修复记录
+## M0 回归结果
 
-- 后端 lint 首轮发现 4 处 `E501` 行宽错误；已换行并复测通过。
-- pytest 首轮无法从入口脚本导入 `app`；已在 pytest 配置中显式加入后端项目根目录并复测。
-- FastAPI 当前版本不接受 `FileResponse | JSONResponse` 作为推断 response model；已对 SPA fallback 显式设置 `response_model=None` 并复测。
-- Starlette 对旧 `httpx` 兼容层发出弃用警告；已改为其当前要求的 `httpx2` 并完成无警告复测。
-- Codex 限制沙箱内的 TestClient 阶段出现挂起；同一统一命令在获批的常规进程权限下 20.65 秒完整通过。这是执行沙箱限制，不是项目运行失败。
-- 新增路径逃逸测试首轮把 TestClient 规范化后的明文 `..` 请求误断言为
-  `/assets` 404；构建完整性检查本身已正确返回 false。测试已改为直接断言
-  app 保持 503、`/assets` 未挂载且外部文件内容未返回，随后完整复测通过。
+- `/api/health` 响应和版本合同通过。
+- OpenAPI 和 docs 继续只位于 `/api`。
+- 未知 `/api/*` GET/POST/PATCH/DELETE 继续返回默认 JSON 404。
+- `POST /api/health` 继续返回默认 JSON 405。
+- SPA fallback、HEAD、非 GET 客户端路径边界通过。
+- `/assets` 命名空间、真实 JS/CSS Content-Type、缺失资源 404 通过。
+- frontend readiness 的完整性、安全 URL 分类和 application 生命周期快照测试全部通过。
+- production smoke 使用真实 Vite build 并通过。
 
-## 手工验收结果
+## 人工验收状态
 
-环境：Ubuntu 22.04.5、Linux 6.8.0-1060-gcp、Google Chrome 149.0.7827.114 headless。
+M1 的 migration 重复运行、文件数据库持久化、API 读取、application lifecycle 重启和生产数据路径保护均有自动化实际结果。没有向开发或生产库写入演示数据。
 
-1. 启动 FastAPI 和 Vite，Chrome DOM 实际显示“后端正常”；通过。
-2. 停止 FastAPI、保留 Vite，Chrome DOM 和 390px 截图显示“后端不可达”；通过。
-3. 360px、390px、430px 分别生成并检查截图；卡片均在视口内，无内容裁切或可见横向溢出；通过。
-4. 仅启动构建后的 FastAPI，请求 `/` 和 `/m0/client-route`；均返回 200 和相同入口 HTML；通过。
-5. 请求 `/api/health`；返回稳定健康 JSON；通过。
-6. 请求 `/api/not-found`；返回 404 JSON，不含前端入口；通过。
-7. 验收结束后关闭 Uvicorn、Vite 和 Chrome；未留下相关进程；通过。
+下一次定向人工检查应：
 
-宿主机未安装中文字体，因此 headless 截图中的中文显示为方框；DOM 中的中文文本和值均正确。这是验收宿主环境限制，不是应用 CSS 溢出。真实 iOS Safari 和 Android Chrome 尚未测试，留待发布里程碑的真实设备验收。
+1. 在一个明确的临时目录设置 `DATABASE_PATH` 并启动后端。
+2. 确认 migration 版本为 0001，再次启动不新增版本记录。
+3. 只通过测试 fixture 或临时 SQL 准备少量非正式数据。
+4. 请求 Trip 日期列表和 Day itinerary，保存 JSON。
+5. 停止并重启后端，再次请求并比较 JSON。
+6. 确认仓库 `data/travel.db`、`data/uploads/`、`data/backups/` 未改变。
 
-## 当前已知问题
+## 已知问题
 
-- 最新代码审查提出的 `/assets/` 外根本地资源问题已通过三态资源合同和
-  构建/生命周期回归修复；此前的 route-relative、资源属性、非空文件、URL
-  安全、late build 快照、静态资源 404 和 API/OpenAPI 回归保持通过，当前
-  没有已知未解决的 M0 自动验证问题。
-- 尚未进行真实手机、iOS Safari 或 Android Chrome 验收。
-- 当前只有 M0 页面，没有需要测试的软键盘、触摸排序、底部导航或保存表单。
-- 高德 Key、实际地点坐标、慢网络、地图失败和目标 VM 尚未验证；这些均不属于 M0。
-- Codex 限制沙箱需要额外权限才能稳定运行 FastAPI TestClient；普通项目终端中的统一验证已通过。
+- 当前没有生产或开发种子数据，首次正常启动只会创建空 schema。
+- `/api/trips/current` 只在数据库恰有一个 Trip 时返回结果；多旅行选择规则和管理页面不属于 M1。
+- 没有 migration down 操作；已有用户库只能通过执行前备份恢复，这是既定安全边界。
+- 真实手机、iOS Safari、Android Chrome、高德配置和目标 VM 尚未测试；M1 没有相关页面。
 
-## 尚未实现
+## 明确尚未实现
 
-- Trip、Day、Place、ItineraryItem、DayNote、AlternativeItem。
-- 任何 SQLite 业务表、迁移、repository 或 service 层。
-- 行程查看、CRUD、插入、排序、跨日期移动、状态、评分和备注。
-- 地点库、备选池、地图、高德导航和真实路线。
-- JSON 业务导入导出、图片、PWA、Service Worker、GPS。
-- 账号、多用户、Docker、systemd、Tailscale Serve 配置和云部署。
+- M2 今日时间线页面和任何业务编辑 UI。
+- ItineraryItem 创建、编辑、确认删除或其他写入 API。
+- 任意位置插入、拖动排序、完整序列提交和顺序冲突写保护。
+- 跨日期移动。
+- 状态评价业务流程、体验备注和跳过原因校验流程。
+- DayNote、AlternativeItem、路线 Segment 和地图。
+- 地点库写入、搜索、复制和高德导航。
+- JSON 导入导出、云南正式种子和开发演示数据。
+- 图片、PWA、离线、GPS、账号、权限、Docker 或云部署配置。
 
 ## 下一次会话唯一建议任务
 
-对 M0 进行最终定向 review 和人工检查，并由用户在普通终端提交；不开始 M1。
+对 M1 进行最终定向 review 和人工检查；不要开始 M2。
