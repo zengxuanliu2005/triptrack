@@ -9,34 +9,21 @@ afterEach(() => {
 })
 
 describe('App', () => {
-  it('shows the development baseline while checking the backend', () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => new Promise<Response>(() => undefined)),
-    )
-
-    render(<App />)
-
-    expect(screen.getByRole('heading', { name: 'TripTrack' })).toBeDefined()
-    expect(screen.getByText('当前为开发基线')).toBeDefined()
-    expect(screen.getByText('正在检查')).toBeDefined()
-  })
-
-  it('shows a healthy backend after a valid health response', async () => {
+  it('shows the Today empty state when no current trip exists', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
-            status: 'ok',
-            service: 'triptrack',
-            version: '0.0.0',
+            error: {
+              code: 'not_found',
+              message: 'Trip not found',
+              retryable: false,
+            },
           }),
           {
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            status: 200,
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
           },
         ),
       ),
@@ -44,38 +31,19 @@ describe('App', () => {
 
     render(<App />)
 
-    expect(await screen.findByText('后端正常')).toBeDefined()
+    expect(
+      await screen.findByRole('heading', { name: '还没有可用的旅行' }),
+    ).toBeDefined()
   })
 
-  it('rejects a health response without a version', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            status: 'ok',
-            service: 'triptrack',
-          }),
-          {
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            status: 200,
-          },
-        ),
-      ),
-    )
-
-    render(<App />)
-
-    expect(await screen.findByText('后端不可达')).toBeDefined()
-  })
-
-  it('shows an unreachable backend when the request fails', async () => {
+  it('shows a retryable error when the API cannot be reached', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
 
     render(<App />)
 
-    expect(await screen.findByText('后端不可达')).toBeDefined()
+    expect(
+      await screen.findByRole('heading', { name: '暂时无法读取行程' }),
+    ).toBeDefined()
+    expect(screen.getByRole('button', { name: '重试' })).toBeDefined()
   })
 })

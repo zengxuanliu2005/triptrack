@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.staticfiles import StaticFiles
 
 from app.api.errors import register_error_handlers
+from app.api.itinerary import register_itinerary_routes
 from app.api.read import register_read_routes
 from app.config import Settings
 from app.db.migrations import migrate_database
@@ -504,6 +505,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     register_read_routes(application)
+    register_itinerary_routes(application)
 
     if frontend_ready:
         application.mount(

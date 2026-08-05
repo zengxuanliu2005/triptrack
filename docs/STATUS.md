@@ -1,184 +1,101 @@
 # TripTrack 项目状态
 
 - 当前日期：2026-08-04
-- 当前阶段：Iteration 1 — M1 已完成 review 加固并通过自动验证
+- 当前阶段：Iteration 1 — M2 定向 review 的 3 条 P1 已修复并通过完整自动验证，真实手机与高德 App 人工验收待完成
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
-- 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
-- Git 状态摘要：M1 开始时工作区干净；当前只有本里程碑预期的未提交修改，没有发现任务外修改。
-- 当前技术基线：M0 production 路由和 frontend readiness 合同保持不变；核心 SQLite 持久化、首版 migration 和只读业务 API 已建立，并完成 6 条数据安全 review finding 及后续 hour=24 定向 finding 的修复。
+- M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
+- Git 状态摘要：M2 开始时工作区干净；当前只有本里程碑预期的未提交修改，没有发现任务外修改。
+- 冻结合同：M0 frontend readiness、`0001_core_schema.sql`、migration runner、canonical 时间与 UTC 格式、M1 读取连接/snapshot、九个 GET 路径和结构化错误响应均未改变；`backend/app/main.py` 只增加 M2 路由 import 与注册调用。
 
-## M1 完成状态
+## M2 实现状态
 
-`docs/PLAN_ITERATION_1.md` 的 M1“核心持久化与基础读取 API”已完成：
+`docs/PLAN_ITERATION_1.md` 的 M2“今日时间线 CRUD 纵向闭环”已完成代码、自动测试和 headless Chrome 宽度检查：
 
-- 使用 Python 标准库 `sqlite3`，没有引入 ORM、repository、service 或新的依赖。
-- 建立 `Trip`、`Day`、`Place` 和 `ItineraryItem` 四个核心实体。
-- 建立 `schema_migrations` 和严格连续编号的前向 SQL migration。
-- 应用 lifespan 启动时迁移数据库；仅调用 `create_app()` 或导入模块不会创建 `data/travel.db`。
-- migration runner 独占可创建文件的 SQLite URI `mode=rwc` 连接；业务读取和 migration status 只使用 `mode=rw` 打开已有数据库，文件丢失时不会创建替代空库。
-- migration discovery 要求目录存在且为目录、至少一个合法文件、精确包含 `0001_core_schema.sql` 且版本连续；启动结束还会核验四张核心业务表。
-- 数据库路径由 `Settings.database_path` 集中管理，默认是 `data/travel.db`。
-- 数据库父目录不存在时由启动迁移安全创建。
-- 每个读取操作使用一个统一配置的短连接，结束后关闭；单日行程、行程项详情和 trip-days 等多查询响应使用显式 read transaction 和同一 SQLite snapshot。
-- 每个连接启用 `foreign_keys=ON`、文件数据库 WAL 和有限 `busy_timeout`。
-- 测试环境解析到仓库 `data/travel.db` 时立即拒绝。
-- 建立 Pydantic 读取 schema，UUID、date、time 和 UTC-aware datetime 使用稳定 JSON 序列化。
-- 建立结构化业务错误：`not_found`、`validation_error`、`database_unavailable`、`data_integrity` 和 `conflict`；持久化坏行不会绕过错误合同。
-- 新增九个 GET 读取路由，没有新增 POST、PATCH、PUT 或 DELETE。
-- 前端代码、页面、依赖和锁文件均未修改。
+- 默认 Today 页面读取 current Trip、Trip 日期、Place 列表和当天权威 itinerary。
+- 默认选择浏览器本地日历当天；没有对应旅行日时显示明确空态，并提供第一旅行日入口。
+- 提供最小日期选择、完成数/总数、第一条 `planned` 下一站、重要固定时间和稳定有序时间线。
+- 支持只在当天末尾创建 ItineraryItem，可选择已有 Place，也可创建无地点任务。
+- 支持编辑 M2 范围字段；不允许通过 M2 修改 day、position、status、评分或跳过字段。
+- 删除前使用浏览器二次确认；删除 ItineraryItem 后 Place 保留。
+- 创建和删除成功后前端完全采用服务器返回的权威单日快照，不使用假成功或仅本地顺序。
+- DELETE 网络失败、连接中断、无法确认的响应或 404 会自动读取发起操作日的权威 itinerary；只有 snapshot 已无目标 item 才确认删除，仍存在时保留项目和重试，核对失败时提供“重新核对”和“重试删除”。
+- 删除与核对响应绑定 day ID、日期选择代际和删除操作代际；核对期间可以切换日期，旧日延迟响应不会覆盖新日或自动切回旧日。
+- 创建/编辑/删除显示 pending、success、failure；创建或编辑失败时表单和输入保持，重试复用同一创建 UUID。
+- Place API 解码要求坐标成对为空或处于合法闭区间；导航生成层再次独立要求地点名非空、`needs_location_review=false`、有限经度 `[-180, 180]` 和有限纬度 `[-90, 90]`，特殊字符继续由 URL 参数编码。
+- 手机布局在 600px 以下收为单列，触摸按钮最小高度约 44px，不使用 hover-only 操作，不存在底部导航遮挡。
+- 没有新增 production 或 development dependency，没有运行依赖安装或同步。
 
-## M1 review finding 处理
+## M2 API
 
-| Finding | 处理结果 |
-| --- | --- |
-| 读取操作可在数据库文件丢失后创建空数据库 | 读取和 status 改用 SQLite URI `mode=rw`；只有 migration runner 使用 `mode=rwc`。删除临时数据库后的 GET 返回脱敏结构化 500，路径保持不存在。 |
-| migrations 目录缺失或为空时应用仍可启动 | discovery 拒绝缺失、非目录、空目录、非法文件名、缺少指定 0001 或不连续编号；lifespan 传播失败，`/api/health` 不会进入可服务状态。 |
-| 日期和时间 CHECK 接受 parser `NULL` | `0001` 对日期和时间同时要求 parser 非 `NULL`，并用规范化结果严格等于原值。 |
-| 单日行程由不同 SQLite snapshot 拼装 | 对实际多查询读取显式 `BEGIN DEFERRED`，成功 `COMMIT`、异常 `ROLLBACK`；WAL 并发测试证明旧 snapshot 不与新顺序或 Place 混合。 |
-| 持久化坏行的 Pydantic 错误返回非结构化 500 | 在 row-to-model 边界集中捕获 `ValidationError`，映射为脱敏 `500 data_integrity`，`retryable=false`。 |
-| 四表时间戳未在数据库层强制 UTC aware canonical 格式 | 四表 `created_at`、`updated_at` 均要求严格 UTC `Z` 格式、SQLite parser 非 `NULL`、`strftime` 回写一致，并要求 `updated_at >= created_at`。 |
-| SQLite 可接受 hour=24，timestamp CHECK 未显式限定小时域 | parser 和 canonical 回写不能代替明确的小时域约束；四表的 `created_at`、`updated_at` 均增加严格文本 GLOB，小时只允许 `00`—`23`，不会把非数字转换为 0。 |
+新增写路径：
 
-## 数据模型
+- `POST /api/days/{day_id}/itinerary-items`
+- `PATCH /api/days/{day_id}/itinerary-items/{item_id}`
+- `DELETE /api/days/{day_id}/itinerary-items/{item_id}`
 
-### Trip
+写入合同：
 
-- 字段：`id`、`name`、`summary`、`start_date`、`end_date`、`timezone`、`created_at`、`updated_at`。
-- 约束：非空名称、严格 `YYYY-MM-DD` 日历日期、开始日期不晚于结束日期、非空 timezone。
+- POST 只追加到当天末尾；请求必须携带客户端稳定 UUID。
+- 首次创建返回 `201`；相同 UUID、相同规范化内容重放返回 `200` 和已有结果；相同 UUID、不同内容返回结构化 `409 conflict`。
+- PATCH 是 M2 可编辑字段的部分更新；空 body、非法时间、空标题、负数时长和范围外字段返回结构化 `422 validation_error`。
+- DELETE 返回 `200` 和删除后的权威快照；重复删除返回结构化 `404`，不会再次递增版本。
+- DELETE 后端 404 合同未改变；前端在不确定结果或 404 后使用既有 Day itinerary GET 核对最终状态。
+- mutation 响应统一为 `{ item, itinerary }`；删除时 `item=null`，`itinerary` 为服务器最终 Day、items 和 `order_version`。
+- 缺失 Day、Place 或 Item 返回结构化 404；数据库不可用返回冻结的 `500 database_unavailable, retryable=true`；持久化数据无法安全解码返回冻结的 `500 data_integrity`。
+- M1 的九个 GET 路径及响应未改变；写路由使用独立嵌套路径。
 
-### Day
+## 数据库与顺序
 
-- 字段：`id`、`trip_id`、`date`、`title`、`summary`、`position`、`order_version`、`created_at`、`updated_at`。
-- 约束：Trip 外键；date 为严格 `YYYY-MM-DD` 日历日期；同一 Trip 的 date 和 position 分别唯一；position 和 order_version 非负。
-- 删除行为：删除 Trip 会级联删除其 Day。
-
-### Place
-
-- 字段：`id`、`name`、`type`、`address`、`longitude`、`latitude`、`amap_poi_id`、`navigation_note`、`description`、`needs_location_review`、`created_at`、`updated_at`。
-- 约束：名称和类型非空；经纬度同时为空或同时存在；经度范围 `-180..180`，纬度范围 `-90..90`；`needs_location_review` 默认 true。
-
-### ItineraryItem
-
-- 字段：`id`、`day_id`、可空 `place_id`、`title`、`item_type`、`position`、`planned_start`、`planned_end`、`duration_minutes`、`time_mode`、`priority`、`status`、`description`、`user_note`、`rating`、`skip_reason`、`actual_duration_minutes`、`created_at`、`updated_at`。
-- 受限值：
-  - `time_mode`：`fixed`、`suggested`、`flexible`
-  - `priority`：`core`、`optional`
-  - `status`：`planned`、`completed`、`skipped`
-- 约束：标题和 item_type 非空；同一 Day 的 position 唯一且非负；时长非负；rating 为空或 1—5；计划时间严格使用 `HH:MM:SS` 且结束不早于开始，parser `NULL` 不能通过 CHECK。
-- 删除行为：删除 Day 会级联删除其项目；删除项目不删除 Place；仍被项目引用的 Place 受 `ON DELETE RESTRICT` 保护。
-
-所有四张业务表的 `created_at`、`updated_at` 严格使用 `YYYY-MM-DDTHH:MM:SS.sssZ`；默认值、数据库 CHECK 与 API schema 使用同一 UTC 合同，非 UTC offset、naive 或任意文本均拒绝。SQLite 会接受部分 hour=24 写法，因此 CHECK 还以严格 GLOB 显式限制小时为 `00`—`23`，并继续保证 `updated_at` 不早于 `created_at`。
-
-## Migration
-
-- migration 表：`schema_migrations`
-- 当前版本：`0001`
-- 文件：`backend/migrations/0001_core_schema.sql`
-- migration runner：
-  - discovery 要求目录存在且为目录，并精确包含 `0001_core_schema.sql`
-  - 文件名必须为 `NNNN_descriptive_name.sql`
-  - 版本必须从 0001 开始且连续
-  - 已应用版本必须与现有文件名称和连续前缀一致
-  - 单个 migration 的 schema 变化和版本登记处于同一事务
-  - 失败时回滚当前 migration
-  - 重复启动只检查并跳过已应用版本
-  - 可通过 `get_migration_status()` 查询 current/latest/applied versions
-  - status 只打开已有数据库，不创建文件
-  - 完成后核验 `trips`、`days`、`places`、`itinerary_items` 均存在
-  - 不自动删除表，不提供 down migration
-- M1 只创建 `trips`、`days`、`places`、`itinerary_items`；没有创建 DayNote、AlternativeItem 或路线表。
-
-## API 路径
-
-- `GET /api/trips`
-- `GET /api/trips/current`
-- `GET /api/trips/{trip_id}`
-- `GET /api/trips/{trip_id}/days`
-- `GET /api/days/{day_id}`
-- `GET /api/days/{day_id}/itinerary`
-- `GET /api/places`
-- `GET /api/places/{place_id}`
-- `GET /api/itinerary-items/{item_id}`
-
-稳定排序：
-
-- Trip：`start_date, end_date, id`
-- Day：`position, date, id`
-- Place：`name, id`
-- ItineraryItem：`position, id`
-
-`GET /api/days/{day_id}/itinerary` 返回权威 `order_version`、Day 和已排序项目；项目内可包含 Place，且无地点任务返回 `place_id=null`、`place=null`。
-
-Iteration 1 当前只有一个旅行的使用边界。`/api/trips/current` 在空库返回结构化 404；数据库意外存在多个 Trip 时返回结构化 409，而不是任意选择。
-
-## 错误响应
-
-M1 业务路由使用：
-
-```json
-{
-  "error": {
-    "code": "not_found",
-    "message": "Day not found",
-    "retryable": false
-  }
-}
-```
-
-- 无资源：404 `not_found`
-- 非法 UUID：422 `validation_error`，保留字段位置、消息和错误类型
-- 多 Trip 无法唯一选择 current：409 `conflict`
-- SQLite 打开、配置或查询失败：500 `database_unavailable`，`retryable=true`
-- 持久化行无法通过公开 schema 解码：500 `data_integrity`，`retryable=false`
-- 数据库错误不返回 SQL、文件路径或栈信息
-
-M0 健康响应、默认 API 404/405、frontend unavailable 503、SPA fallback 和静态资源错误结构保持原样。
-
-## 数据库和测试隔离
-
-- 自动测试只使用 pytest `tmp_path` 下的文件型 SQLite，不使用 `:memory:`。
-- TestClient lifespan、API fixture 和 production smoke 都显式注入临时数据库路径。
-- 测试在 lifespan 后删除临时数据库并再次 GET，确认 existing-file 连接不重建文件；status 查询同样不创建缺失数据库。
-- 两个临时数据库互不共享数据。
-- 临时目录可在连接关闭后完整清理。
-- session 级保护夹具记录 `data/` 树的路径和元数据，并在测试结束断言完全一致。
-- 显式测试确认 `require_temporary=True` 拒绝 `data/travel.db`。
-- production smoke 使用 `TemporaryDirectory`，完成后检查目录已删除。
-- API 重启测试对同一临时数据库创建两次 application lifecycle，前后 JSON 完全一致。
-- WAL 并发测试使用确定性 hook 在 Day 首次 SELECT 后提交重排和 Place 更新，确认当前响应保持旧 snapshot，下一请求看到完整新 snapshot。
-- 没有自动创建或修改 `data/travel.db`。
-- `data/uploads/` 和 `data/backups/` 没有变化。
+- 没有新增或修改 migration，当前 schema 版本仍为 `0001`。
+- 创建和删除使用 `BEGIN IMMEDIATE` 单事务。
+- 每次创建或删除在事务内把当天 positions 规范为连续 `0..n-1`，并仅递增一次 `days.order_version`。
+- 位置归一先移动到不碰撞的高位临时区，再写最终位置；任一步失败会回滚项目、位置和版本。
+- 普通字段编辑不改变顺序，因此不递增 `order_version`。
+- 两个不同 UUID 的并发末尾创建由 SQLite 写事务串行化；相同 UUID 的并发相同请求只保存一条。
+- M2 不接收 `expected_order_version`，不实现完整顺序提交；M3/M4 才加入旧顺序版本拒绝和更完整的写冲突保护。
+- 写入继续只使用 existing-file `mode=rw` 连接；数据库文件删除后 mutation 返回结构化失败，不创建替代数据库。
+- 创建碰撞路径对持久化 item/day UUID 使用窄解码边界；非法 UUID 映射为脱敏结构化 `500 data_integrity`，事务回滚且 item、position 和 `order_version` 不变。
+- 自动测试继续只使用 pytest 临时文件数据库；生产 `data/` 未写入演示数据。
 
 ## 新增和修改文件
 
 ### 新增
 
-- `backend/app/api/__init__.py`
-- `backend/app/api/errors.py`
-- `backend/app/api/read.py`
-- `backend/app/db/__init__.py`
-- `backend/app/db/connection.py`
-- `backend/app/db/migrations.py`
-- `backend/app/db/queries.py`
-- `backend/app/models/__init__.py`
-- `backend/app/models/core.py`
-- `backend/migrations/0001_core_schema.sql`
-- `backend/tests/api/test_days_read.py`
-- `backend/tests/unit/test_database.py`
-- `backend/tests/unit/test_migrations.py`
+- `backend/app/api/itinerary.py`
+- `backend/app/db/itinerary.py`
+- `backend/app/models/itinerary.py`
+- `backend/tests/api/test_itinerary_crud.py`
+- `backend/tests/integration/test_persistence.py`
+- `backend/tests/unit/test_itinerary_mutations.py`
+- `frontend/src/features/today/api.ts`
+- `frontend/src/features/today/api.test.ts`
+- `frontend/src/features/today/types.ts`
+- `frontend/src/features/today/navigation.ts`
+- `frontend/src/features/today/navigation.test.ts`
+- `frontend/src/features/today/ItineraryForm.tsx`
+- `frontend/src/features/today/TodayPage.tsx`
+- `frontend/src/features/today/TodayPage.test.tsx`
 
 ### 修改
 
-- `.env.example`
-- `README.md`
-- `backend/app/config.py`
 - `backend/app/main.py`
-- `backend/tests/conftest.py`
-- `scripts/smoke_production.py`
-- `scripts/verify.sh`
+- `frontend/src/App.tsx`
+- `frontend/src/App.test.tsx`
+- `frontend/src/styles.css`
 - `docs/DECISIONS.md`
 - `docs/STATUS.md`
+
+### 明确未修改
+
+- `backend/migrations/0001_core_schema.sql`
+- `backend/app/db/migrations.py`
+- `backend/app/db/connection.py`
+- `backend/app/models/core.py`
+- `backend/app/api/read.py`
+- `backend/app/api/errors.py`
+- `backend/uv.lock`
+- `frontend/package-lock.json`
 
 ## 依赖
 
@@ -186,9 +103,7 @@ M0 健康响应、默认 API 404/405、frontend unavailable 503、SPA fallback �
 
 新增 development dependencies：无。
 
-使用现有 FastAPI/Pydantic、pytest/httpx2/ruff 和 Python 标准库 `sqlite3`。没有运行依赖安装或同步。
-
-锁文件 SHA-256 与 M0 基线一致：
+锁文件 SHA-256 与 M1 基线一致：
 
 - `backend/uv.lock`：`16588d99d5e7fdace8cbe67b27fefe1bb9da605398b20e665843099363104f58`
 - `frontend/package-lock.json`：`1976dc24555fbb79cc091b117de254eda77091214f47d72c24a913ef7e4792fb`
@@ -197,69 +112,80 @@ M0 健康响应、默认 API 404/405、frontend unavailable 503、SPA fallback �
 
 | 命令或场景 | 日期 | 结果 | 实际结果 |
 | --- | --- | --- | --- |
-| `cd backend && uv run --no-sync pytest tests/unit/test_migrations.py tests/unit/test_database.py tests/api/test_days_read.py` | 2026-07-30 | 通过 | 153 项 M1 migration、约束、existing-file、snapshot、错误脱敏和读取 API 测试通过 |
-| `cd backend && uv run --no-sync pytest tests/unit/test_database.py -q` | 2026-08-04 | 通过 | 185 项数据库测试通过；新增 72 个参数化用例覆盖四表两字段的非法/合法小时 INSERT、hour=24 UPDATE、默认值与 schema UTC 解码 |
+| `cd backend && uv run --no-sync pytest tests/api/test_itinerary_crud.py -q` | 2026-08-04 | 通过 | 35 项 M2 CRUD API 测试通过；新增 schema-valid 非 UUID day ID 碰撞测试，断言结构化脱敏错误及 item、position、两日版本不变 |
+| `cd frontend && npm run test -- today` | 2026-08-04 | 通过 | 3 个文件、55 项 DELETE 200/204 与不确定结果权威核对、日期竞态、坐标边界/API 解码、导航编码及原 Today 流程测试通过 |
 | `cd frontend && npm run lint` | 2026-08-04 | 通过 | 退出码 0，无 warning |
 | `cd frontend && npm run typecheck` | 2026-08-04 | 通过 | 退出码 0，strict TypeScript 无错误 |
-| `cd frontend && npm run test` | 2026-08-04 | 通过 | 1 个文件、4 个测试通过 |
-| `cd frontend && npm run build` | 2026-08-04 | 通过 | Vite 8.1.5 build 成功，生成根绝对 `/assets/` 资源 |
+| `cd frontend && npm run test` | 2026-08-04 | 通过 | 4 个文件、57 项测试通过 |
+| `cd frontend && npm run build` | 2026-08-04 | 通过 | Vite 8.1.5 production build 成功，生成根绝对 `/assets/` 资源 |
 | `cd backend && uv run --no-sync ruff check app tests ../scripts/smoke_production.py` | 2026-08-04 | 通过 | `All checks passed!` |
-| `cd backend && uv run --no-sync pytest` | 2026-08-04 | 通过 | 344 项测试通过 |
-| 临时目录空库 `migrate_database` → `get_migration_status` → 重复 `migrate_database` → `sqlite_master` schema 检查 | 2026-07-30 | 通过 | 首次、status 和重复结果均为版本 1；只存在 migration 表与四张核心业务表；临时目录自动清理 |
-| `cd backend && uv run --no-sync python ../scripts/smoke_production.py` | 2026-07-30 | 通过 | M0 同源路由/readiness 与 M1 临时数据库启动、读取和错误断言通过，临时目录已清理 |
-| `./scripts/verify.sh` | 2026-08-04 | 通过 | 前端 4 项、后端 lint、254 unit、33 API、57 integration 和 production smoke 全部通过；未同步依赖 |
-| `git diff --check` | 2026-08-04 | 通过 | 无空白错误 |
+| `cd backend && uv run --no-sync pytest` | 2026-08-04 | 通过 | 383 项测试通过；包含冻结的 M0/M1 回归和新增持久化 UUID 安全回归 |
+| `./scripts/verify.sh` | 2026-08-04 | 通过 | 前端 lint、typecheck、57 项测试和 build；后端 lint、257 unit、68 API、58 integration 及 production smoke 全部通过；未同步依赖 |
+| production build 的 DELETE 核对失败状态，Chrome CDP 设备指标 360/390/430px | 2026-08-04 | 通过 | 三个宽度的 `innerWidth` 分别为 360/390/430，且 `documentElement.scrollWidth == clientWidth`、`body.scrollWidth == clientWidth`；临时 HTML/profile 已删除，未生成截图 |
+| `git diff --check` | 2026-08-04 | 通过 | 退出码 0，无空白错误 |
 
-### 实施中发现并修复的问题
+## M2 定向 review P1 处理
 
-1. 首次 M1 定向测试中，`sqlite3.Row` 转换错误地迭代了值而非列名，导致 9 个 API 测试失败；改用 `dict(row)` 后定向测试 65/65 通过。
-2. 首次后端全量回归中，FastAPI `include_router()` 增加了一个没有 `.path` 的内部路由包装对象，违反冻结的 M0 路由表断言；改为直接注册九个 GET 路由，没有修改或降低 M0 测试，随后 184/184 通过。
-3. 定向 review 确认 6 条数据安全 finding；全部修复后新增 88 个参数化或场景测试，M1 定向测试由 65 增至 153，全量测试由 184 增至 272。
-4. 后续定向 review 发现 SQLite parser 可接受部分 hour=24 时间戳；四表两字段增加显式 `00`—`23` GLOB，并新增 48 个非法 INSERT、16 个 hour=24 UPDATE 和 8 个合法边界读取用例。数据库定向测试增至 185 项，全量测试增至 344 项。
+| Finding | 处理结果 | 确定性回归 |
+| --- | --- | --- |
+| DELETE 已提交但响应丢失后，重试 404 永久卡住 | 所有不确定 DELETE 结果自动 GET 权威单日 snapshot；item 缺失才确认成功，仍存在则保留并重试，GET 失败可重新核对或重试删除；后端重复 DELETE 仍为 404 | 覆盖带 snapshot 的正常成功、无响应体 204、响应丢失后缺失、首次仍存在后重试 404、404 但仍存在、GET 失败后重新核对、切换日期忽略旧响应 |
+| 持久化非 UUID day ID 在创建碰撞路径产生纯文本 500 | 只在持久化 UUID 解码边界捕获 `ValueError` 并转为现有 `DatabaseDataIntegrityError`；公开响应为 JSON `500 data_integrity, retryable=false`，不泄露原值或内部文本 | 临时迁移库插入 schema-valid 坏 ID；断言 Content-Type、错误体脱敏、item 集合、positions 和两日 `order_version` 完全不变 |
+| 越界经纬度仍生成高德导航链接 | API 解码层拒绝越界/非有限/错误类型/缺一坐标；导航层再次独立校验范围和非空名称；边界值允许且坏值不截断 | 参数化覆盖合法边界、常规中国坐标、越界、NaN、±Infinity、字符串、null/undefined、空名称和 `& = ? #`/中文/空格编码 |
 
-## M0 回归结果
+## 浏览器宽度检查
 
-- `/api/health` 响应和版本合同通过。
-- OpenAPI 和 docs 继续只位于 `/api`。
-- 未知 `/api/*` GET/POST/PATCH/DELETE 继续返回默认 JSON 404。
-- `POST /api/health` 继续返回默认 JSON 405。
-- SPA fallback、HEAD、非 GET 客户端路径边界通过。
-- `/assets` 命名空间、真实 JS/CSS Content-Type、缺失资源 404 通过。
-- frontend readiness 的完整性、安全 URL 分类和 application 生命周期快照测试全部通过。
-- production smoke 使用真实 Vite build 并通过。
+使用 production build、只监听 `127.0.0.1` 的临时 Uvicorn 和 `/tmp` 临时 SQLite fixture，在 headless Google Chrome 分别生成并查看 360×1200、390×1200、430×1200 截图：
+
+- 三个宽度均为单列，仅出现纵向滚动；未观察到横向滚动或截断。
+- 3 条 P1 修复后又对含“重新核对”和“重试删除”双按钮的失败状态使用 Chrome 设备指标精确复测；360/390/430px 均满足 `scrollWidth == clientWidth`。
+- Trip 标题、日期选择、日期主题、进度、下一站、固定交通和时间线在三个宽度都保持可见层级。
+- 页面和 API、JS、CSS 请求均返回 200。
+- 临时数据库、Chrome profiles 和截图检查后已全部删除；仓库 `data/` 未改变。
+- 当前 Linux Chrome 缺少中文字形，截图中文字显示方框；因此本次只确认布局结构和尺寸，不把字体视觉效果计为真实设备通过。
+
+## 实施中发现并修复的问题
+
+1. 首个并发幂等单元测试直接向内部类型化函数传入字符串 day ID，导致 UUID 与字符串比较为冲突；测试改为按公开函数类型传入 `UUID` 后，并发相同创建只保存一条。
+2. 首次前端静态检查发现 effect 空分支同步 setState 和可空删除目标跨闭包未收窄；把空态清理移到加载/选择动作并预先提取删除目标后，lint 和 typecheck 通过。
+3. 首次 Today 测试使用全局文本查询，而下一站和时间线按产品要求会重复显示同一标题；测试改为限定到时间线区域，没有删除重复展示或降低业务断言。
+4. 沙箱内禁止 localhost 绑定和 Chrome socket；经明确授权后仅在 `127.0.0.1` 启动临时服务并运行 headless Chrome，完成后关闭和清理。
+5. P1 修复首次静态检查发现两处 Vitest matcher 误用泛型导致 typecheck 失败；仅修正测试断言类型后，lint、typecheck 和定向测试全部重新通过，再继续后续实现。
 
 ## 人工验收状态
 
-M1 的 migration 重复运行、文件数据库持久化、API 读取、application lifecycle 重启和生产数据路径保护均有自动化实际结果。没有向开发或生产库写入演示数据。
+已有实际结果：
 
-下一次定向人工检查应：
+- API 创建、编辑、删除、重启读取和 Place 保留由临时文件数据库集成测试实际执行。
+- 360px、390px、430px production 页面布局由 headless Chrome 实际渲染并检查。
+- 保存 500 后保留表单、复用同一 UUID 重试，以及删除二次确认由 jsdom 组件测试实际执行。
 
-1. 在一个明确的临时目录设置 `DATABASE_PATH` 并启动后端。
-2. 确认 migration 版本为 0001，再次启动不新增版本记录。
-3. 只通过测试 fixture 或临时 SQL 准备少量非正式数据。
-4. 请求 Trip 日期列表和 Day itinerary，保存 JSON。
-5. 停止并重启后端，再次请求并比较 JSON。
-6. 确认仓库 `data/travel.db`、`data/uploads/`、`data/backups/` 未改变。
+仍需人工完成，不能由当前环境冒充：
+
+1. 在真实 Android Chrome 和 iOS Safari 打开 production 页面。
+2. 在 390px 等效手机上创建一个已有 Place 的项目和一个无地点退房/寄存任务。
+3. 编辑标题与固定开始/结束时间，确认软键盘出现时表单和保存按钮仍可操作。
+4. 断开后端或制造一次保存失败，确认字段保持并可重试；刷新确认成功数据保留。
+5. 二次确认删除测试项目，通过 Place GET 或后续地点库确认 Place 仍存在。
+6. 重启后端，再次读取创建/编辑后的数据。
+7. 使用人工核实的真实高德坐标点击导航，记录目标设备是否成功调起高德 App；待核实或无坐标地点必须无可用导航入口。
 
 ## 已知问题
 
-- 当前没有生产或开发种子数据，首次正常启动只会创建空 schema。
-- `/api/trips/current` 只在数据库恰有一个 Trip 时返回结果；多旅行选择规则和管理页面不属于 M1。
-- 没有 migration down 操作；已有用户库只能通过执行前备份恢复，这是既定安全边界。
-- 真实手机、iOS Safari、Android Chrome、高德配置和目标 VM 尚未测试；M1 没有相关页面。
+- 当前没有生产或开发种子数据；正常空库会显示“还没有可用的旅行”。
+- 真实 iOS Safari、Android Chrome、软键盘、户外强光和高德 App 跳转尚未实测。
+- 高德 URI 使用 `mode=car`、`coordinate=gaode` 和 `callnative=1`；当前 schema 不保存逐项目导航模式，M2 不扩展该领域。
+- M2 普通字段编辑没有 expected-version 乐观锁，按单用户边界采用后提交覆盖；M4 才集中完成写冲突保护。
+- M2 是二次确认后的硬删除，没有 tombstone；重复 DELETE 返回 404。回收站属于 Iteration 2。
 
 ## 明确尚未实现
 
-- M2 今日时间线页面和任何业务编辑 UI。
-- ItineraryItem 创建、编辑、确认删除或其他写入 API。
-- 任意位置插入、拖动排序、完整序列提交和顺序冲突写保护。
-- 跨日期移动。
-- 状态评价业务流程、体验备注和跳过原因校验流程。
-- DayNote、AlternativeItem、路线 Segment 和地图。
-- 地点库写入、搜索、复制和高德导航。
-- JSON 导入导出、云南正式种子和开发演示数据。
+- M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
+- 跨日期移动及两日版本校验。
+- 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
+- DayNote、AlternativeItem、地图、路线、完整地点库写入/搜索和复制。
+- JSON 导入导出、正式云南种子和开发演示数据。
 - 图片、PWA、离线、GPS、账号、权限、Docker 或云部署配置。
 
 ## 下一次会话唯一建议任务
 
-对 M1 进行最终定向 review 和人工检查；不要开始 M2。
+对 M2 执行真实 Android/iOS 人工验收和最终定向 review，记录上述七步实际结果；在 M2 人工阻断项关闭前不要开始 M3。
