@@ -1,16 +1,70 @@
 # TripTrack 项目状态
 
-- 当前日期：2026-08-04
-- 当前阶段：Iteration 1 — M2 定向 review 的 3 条 P1 已修复并通过完整自动验证，真实手机与高德 App 人工验收待完成
+- 当前日期：2026-08-09
+- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 planning/documentation gate 已完成 final closure review，规划已冻结，7 份规划文档尚待用户提交
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
+- 本次规划文档提交前基线：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
+- M0 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
 - M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
-- Git 状态摘要：M2 开始时工作区干净；当前只有本里程碑预期的未提交修改，没有发现任务外修改。
-- 冻结合同：M0 frontend readiness、`0001_core_schema.sql`、migration runner、canonical 时间与 UTC 格式、M1 读取连接/snapshot、九个 GET 路径和结构化错误响应均未改变；`backend/app/main.py` 只增加 M2 路由 import 与注册调用。
+- M2 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
+- Git 状态摘要：M2.5-01 原始文档编辑开始时工作区干净；final closure check 已通过，当前仍只有下列 7 份未提交规划文档发生变化。
+- 数据文件状态：`data/travel.db` 不存在；已只读确认 `data/phone-qa.db` 存在，它是 disposable QA 数据且不属于 Git，本次未读取或修改其内容。
+- 冻结合同：M0、M1、M2、`0001_core_schema.sql`、migration runner、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均不得在规划任务中改变。
 
-## M2 实现状态
+## M2.5 规划状态
 
-`docs/PLAN_ITERATION_1.md` 的 M2“今日时间线 CRUD 纵向闭环”已完成代码、自动测试和 headless Chrome 宽度检查：
+已经确认的产品决策基线：
+
+- Manual-first；全部 category/subtype 不依赖交通 provider 即可完整 CRUD。
+- `TripEvent` 是 canonical entity，`ItineraryItem` 是 daily projection。
+- Legacy M2 item 保持 `event_id=NULL` 且旧 API 继续工作。
+- Event-backed projection 只通过 Event API 管理。
+- 新 UI 隐藏、后端推导兼容 `time_mode`。
+- 同日 transport single、跨日 transport departure/arrival、lodging check-in/check-out、其他 single。
+- M2.5 只追加 projection 到 Day 尾部；M3 尚未开始。
+- Place provider 为 AMap 与 manual；Google 延后。
+- Manual Place 使用 Event mutation 中的嵌套 draft，与 Event/projections/Day versions 原子保存；无 Key 核心路径不依赖 configured AMap live test。
+- Legacy provider identity 与 coordinate trust 独立回填；M2 已复核的合法 Gaode coordinates 保持可导航，新 ManualPlaceDraft 仍默认待复核。
+- Event create 使用不可变、带版本的原始规范化请求 fingerprint；persisted Event 的 category/subtype 不可变。
+- AMap Key 在 Iteration 1 仅使用环境变量。
+- Transport 自动识别和管理员 Dashboard 不属于 M2.5。
+
+M2.5-01 完成状态与尚未实施边界：
+
+- 没有 M2.5 生产代码。
+- 没有创建或修改任何 migration；当前 schema 仍只有冻结的 `0001`。
+- 没有增加依赖或修改 lockfile。
+- 没有修改数据库或测试数据。
+- M2.5-01 final closure check 已完成：四项 closure check、fingerprint v1/v2/v3/v4 chain、no-key/manual-first core path、immutable `0002`/`0003`/`0004` regression 与 guard-before-create regression 全部通过；No P0 findings、No P1 findings，结论为 PASS。
+- M2.5 scope、contracts、roadmap 和 micro-milestones 已完成规划冻结；这只表示 M2.5-01 planning/documentation gate 完成，不表示 M2.5 整体完成。
+- 当前 7 份规划文档仍尚未由用户 commit；documentation commit 完成前禁止开始 M2.5-02，也不可开始任何代码、M3 或 Iteration 1.5。
+- 当前唯一下一任务：用户在普通终端提交 M2.5-01 planning documents；Codex 不执行该 commit。
+- Documentation commit 完成后，关闭当前 Codex session；新开 Codex session，唯一任务为 `M2.5-02 — SELECT * compatibility cleanup`。M2.5-02 尚未开始。
+
+本次 session 只修改或新增：
+
+- `docs/PRODUCT_SPEC.md`
+- `docs/ROADMAP.md`
+- `docs/PLAN_ITERATION_1.md`
+- `docs/PLAN_M2_5.md`
+- `docs/DECISIONS.md`
+- `docs/TEST_PLAN.md`
+- `docs/STATUS.md`
+
+## 本次规划文档验证
+
+- `git diff --check`：通过，无空白错误。
+- `git status --short --branch`：只有上述五份已跟踪文档修改，以及 `docs/ROADMAP.md`、`docs/PLAN_M2_5.md` 两份未跟踪新文档。
+- `git diff --stat` 与 `git diff --name-only`：只列出五份已跟踪文档；Git 在未暂存状态下不会把两份新文档计入这两个命令，二者由 `git status` 明确列出。
+- 两份未跟踪文档 `PLAN_M2_5.md`、`ROADMAP.md` 已完整重读，并另行检查行尾空白，无异常输出。
+- 禁止范围检查：`AGENTS.md`、`README.md`、backend、frontend、migration、依赖/lockfile、`.env.example` 和 `data/` 均无 Git diff。
+- Final closure check：四项 closure 条件全部 PASS，fingerprint chain、no-key/manual-first、immutable migration chain 与 guard-before-create 回归均 PASS；No P0 findings、No P1 findings。M2.5-01 规划已冻结，但 7 份规划文档仍待用户提交。
+- 本轮未运行 pytest、npm 或完整 verify；纯文档任务不需要运行代码验证。
+
+## M2 冻结记录
+
+`docs/PLAN_ITERATION_1.md` 的 M2“今日时间线 CRUD 纵向闭环”已完成代码、自动测试、定向 review 修复和 headless Chrome 宽度检查，并冻结于 `e6d2107`：
 
 - 默认 Today 页面读取 current Trip、Trip 日期、Place 列表和当天权威 itinerary。
 - 默认选择浏览器本地日历当天；没有对应旅行日时显示明确空态，并提供第一旅行日入口。
@@ -58,7 +112,7 @@
 - 创建碰撞路径对持久化 item/day UUID 使用窄解码边界；非法 UUID 映射为脱敏结构化 `500 data_integrity`，事务回滚且 item、position 和 `order_version` 不变。
 - 自动测试继续只使用 pytest 临时文件数据库；生产 `data/` 未写入演示数据。
 
-## 新增和修改文件
+## M2 历史新增和修改文件
 
 ### 新增
 
@@ -151,7 +205,7 @@
 4. 沙箱内禁止 localhost 绑定和 Chrome socket；经明确授权后仅在 `127.0.0.1` 启动临时服务并运行 headless Chrome，完成后关闭和清理。
 5. P1 修复首次静态检查发现两处 Vitest matcher 误用泛型导致 typecheck 失败；仅修正测试断言类型后，lint、typecheck 和定向测试全部重新通过，再继续后续实现。
 
-## 人工验收状态
+## M2 历史人工验收记录
 
 已有实际结果：
 
@@ -159,7 +213,7 @@
 - 360px、390px、430px production 页面布局由 headless Chrome 实际渲染并检查。
 - 保存 500 后保留表单、复用同一 UUID 重试，以及删除二次确认由 jsdom 组件测试实际执行。
 
-仍需人工完成，不能由当前环境冒充：
+以下历史人工项目未由原 M2 自动环境完成；M2 已按用户决策冻结，这些项目分别纳入 M2.5/M12 的真实设备回归，不能被冒充为已有结果：
 
 1. 在真实 Android Chrome 和 iOS Safari 打开 production 页面。
 2. 在 390px 等效手机上创建一个已有 Place 的项目和一个无地点退房/寄存任务。
@@ -179,6 +233,7 @@
 
 ## 明确尚未实现
 
+- M2.5 的 TripEvent、projections、category wizard、derived time mode、AMap/manual Place provider 和 legacy/Event 混合时间线。
 - M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
 - 跨日期移动及两日版本校验。
 - 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
@@ -188,4 +243,4 @@
 
 ## 下一次会话唯一建议任务
 
-对 M2 执行真实 Android/iOS 人工验收和最终定向 review，记录上述七步实际结果；在 M2 人工阻断项关闭前不要开始 M3。
+用户在普通终端提交当前 7 份 M2.5-01 planning documents。Documentation commit 完成后关闭当前 Codex session；随后新开 Codex session，并把唯一任务限定为 `M2.5-02 — SELECT * compatibility cleanup`。提交完成前不得开始 M2.5-02；M2.5 整体尚未完成。

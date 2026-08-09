@@ -26,7 +26,7 @@
 - 背景：部署目标是单台可控的 Google Cloud VM。
 - 决策：直接在 VM 上管理运行环境和服务，不引入 Docker。
 - 原因：减少镜像、卷和容器编排复杂度。
-- 影响：部署文档需明确 uv、npm 构建、系统服务和文件权限。
+- 影响：部署文档需明确 uv、npm 构建、系统服务和文件权限。ROADMAP 中 Iteration 1.5 的 Docker self-hosting 仅是 contingent candidate，不构成实施授权；正式规划前必须单独 review 本决策的重新考虑条件并显式修改或替代 `AGENTS.md` 和本决策，在此之前不得开始 Docker 实现，也不得改变 Iteration 1 的无 Docker 合同。
 - 未来重新考虑条件：部署目标扩展到多环境且容器能显著降低已确认的运维成本。
 
 ## D-004：Place 与 ItineraryItem 分离
@@ -56,14 +56,14 @@
 - 影响：第一版不得将折线伪装成真实道路路线。
 - 未来重新考虑条件：Iteration 1 闭环完成且路线接口、配额和失败降级方案已验证。
 
-## D-007：备选地点使用每日本地备选池
+## D-007：备选地点使用每日本地备选池，Iteration 1 排除 Event-backed 转换
 
 - 状态：已接受
 - 背景：现场需要少量人工选择的替代项目。
-- 决策：每个 `Day` 使用简单备选池，不实现自动条件引擎。
+- 决策：每个 `Day` 使用简单备选池，不实现自动条件引擎。Iteration 1 的 M9 只允许 legacy itinerary item 与 AlternativeItem 双向转换，以及独立 alternative draft CRUD；所有 `event_id` 非空的 single 或 multi-role projection 都返回 `event_alternative_unsupported`，不得进入 alternatives。
 - 原因：人工选择透明、可控，足以满足首个场景。
-- 影响：备选默认不进入主路线，可显式加入或由主行程移回。
-- 未来重新考虑条件：积累明确、重复且可验收的自动选择规则。
+- 影响：备选默认不进入主路线，可显式加入或由 legacy 主行程移回。M9 不复制 Event `details_json`、不删除 canonical Event，也不建立第二份 canonical data；UI 对 Event-backed projection 禁用并解释该操作。结构化 Event alternatives 没有当前版本承诺。
+- 未来重新考虑条件：积累明确、重复且可验收的自动选择规则；或者独立设计并冻结 Event reference/lifecycle、备份和转换事务合同。
 
 ## D-008：Iteration 1 每日备注只支持文字、清单和链接
 
@@ -96,9 +96,9 @@
 
 - 状态：已接受
 - 背景：应用需要快速开始导航，但不应自研导航能力。
-- 决策：使用经过核实的地点名称和经纬度调起高德地图 App 或导航链接。服务端 Place 响应在前端解码时必须拒绝非有限、越界、缺一或错误类型的坐标；导航 URI 生成层还要独立验证地点名非空、`needs_location_review=false`、经度位于 `[-180, 180]` 且纬度位于 `[-90, 90]`，不能只依赖 TypeScript 类型或上游校验。
+- 决策：使用经过核实的地点名称和经纬度调起高德地图 App 或导航链接。服务端 Place 响应在前端解码时必须拒绝非有限、越界、缺一或错误类型的坐标；导航 URI 生成层还要独立验证地点名非空、`needs_location_review=false`、经度位于 `[-180, 180]`、纬度位于 `[-90, 90]`，以及 `coordinate_system` 为目标 provider 明确支持的体系。AMap 当前只接受 `gcj02`，不能只依赖 TypeScript 类型或上游校验。
 - 原因：复用成熟的实时导航能力。
-- 影响：无核实坐标时需提示并限制导航；不得编造第三方接口细节。导航 URI 使用固定 HTTPS scheme 和安全参数编码，坏坐标不得被截断、修正或生成部分 URI。
+- 影响：无核实坐标、`unknown`、未经批准转换的 `wgs84` 或其他不支持体系都需提示并限制导航；不得静默标为高德坐标或编造第三方接口细节。导航 URI 使用固定 HTTPS scheme 和安全参数编码，坏坐标不得被截断、修正或生成部分 URI。
 - 未来重新考虑条件：高德不再满足目标设备或旅行区域需求。
 
 ## D-012：服务监听 localhost，通过 Tailscale Serve 提供 HTTPS
@@ -114,9 +114,9 @@
 
 - 状态：已接受
 - 背景：M1 需要可靠持久化、可重复 schema 初始化和可替换的测试数据库，同时保持单用户、单 worker 部署简单。
-- 决策：后端使用 Python 标准库 `sqlite3` 和直接读取函数；每次读取操作打开一个统一配置的短连接并在结束时关闭。业务读取和 schema status 使用 SQLite URI `mode=rw`，只打开已有文件；仅 migration runner 使用 `mode=rwc` 创建数据库。由多个相关 SELECT 组装的响应在同一连接内使用显式 read transaction，保证来自同一 snapshot。生产 schema 由 `backend/migrations/` 中严格连续编号的前向 SQL migration 管理，应用 lifespan 启动时应用待执行版本并记录到 `schema_migrations`。
+- 决策：后端使用 Python 标准库 `sqlite3` 和直接读取函数；每次读取操作打开一个统一配置的短连接并在结束时关闭。业务读取和 schema status 使用 SQLite URI `mode=rw`，只打开已有文件；仅 migration runner 使用 `mode=rwc` 创建数据库。由多个相关 SELECT 组装的响应在同一连接内使用显式 read transaction，保证来自同一 snapshot。生产 schema 由 `backend/migrations/` 中严格连续编号的前向 SQL migration 管理，应用 lifespan 启动时应用待执行版本并记录到 `schema_migrations`。任何已提交 migration 都是 immutable；后续 schema 变化必须使用新的连续版本，禁止 provisional 文件或跨 commit 改写同一版本。
 - 原因：当前四实体和只读 API 不需要 ORM、session 框架或通用数据访问分层；显式 SQL 更容易核验外键、约束、事务和测试路径。
-- 影响：所有连接统一启用外键、文件数据库 WAL 和有限 `busy_timeout`；读取期间数据库文件丢失会返回结构化错误，不会隐式创建替代文件。migration set 必须包含命名固定的初始版本，migration 失败回滚当前版本，不提供自动 down migration。四张核心表的日期、日内时间和 UTC 时间戳使用数据库可验证的 canonical 文本格式；测试使用临时文件数据库，测试环境解析到 `data/travel.db` 时立即拒绝。
+- 影响：所有连接统一启用外键、文件数据库 WAL 和有限 `busy_timeout`；读取期间数据库文件丢失会返回结构化错误，不会隐式创建替代文件。migration set 必须包含命名固定的初始版本，migration 失败回滚当前版本，不提供自动 down migration；每个新版本都需验证 fresh sequence、从上一真实版本升级、failure rollback、version/name 以及历史文件未被重新解释。四张核心表的日期、日内时间和 UTC 时间戳使用数据库可验证的 canonical 文本格式；测试使用临时文件数据库，测试环境解析到 `data/travel.db` 时立即拒绝。
 - 未来重新考虑条件：模型和查询复杂度出现经过测试证明的维护问题，且 ORM 或专用迁移工具能明确降低风险而不扩大运行与部署复杂度。
 
 ## D-014：M2 写接口返回权威单日快照，顺序冲突保护分阶段投入
@@ -125,5 +125,225 @@
 - 背景：M2 只支持当天末尾创建、普通字段编辑和确认删除；M1 的九个读取路径与响应合同已经冻结，而完整序列重排和跨日期并发保护分别属于 M3、M4。
 - 决策：M2 写接口使用 `/api/days/{day_id}/itinerary-items` 嵌套路径，不改变 M1 GET 路径。创建使用客户端稳定 UUID；相同 UUID 和相同内容重放返回已有结果，不同内容返回 `409`。创建和删除在 `BEGIN IMMEDIATE` 事务中规范化当天位置并递增 `order_version`；普通字段编辑不改变版本。所有写响应返回受影响项目以及服务器权威单日快照。DELETE 的网络失败、连接中断、无法解码的成功响应或 404 不能单独证明删除成功或失败；前端必须重新读取发起操作时对应 Day 的权威 snapshot，只有 item 已不存在时才收敛为成功。M2 不接收 `expected_order_version`，M3 的完整顺序提交和 M4 的集中冲突保护再引入对应版本校验。
 - 原因：在不提前实现 M3/M4 的前提下，避免重复创建和部分顺序写入，并让前端只以服务器确认的数据展示成功。
-- 影响：M2 的两个不同尾部创建由 SQLite 写事务串行化；普通编辑仍采用单用户场景下的后提交覆盖。删除重放在没有 tombstone 时继续返回 404，前端通过既有 `GET /api/days/{day_id}/itinerary` 核对，不改变 DELETE 合同。核对响应绑定发起操作的 day 和选择代际，日期切换后不得覆盖新日或自动切回旧日。后续 M3/M4 必须沿用同一权威快照响应并增加明确的 expected-version 合同，不能静默覆盖旧顺序。
+- 影响：M2 的两个不同尾部创建由 SQLite 写事务串行化；普通编辑仍采用单用户场景下的后提交覆盖。删除重放在没有 tombstone 时继续返回 404，前端通过既有 `GET /api/days/{day_id}/itinerary` 核对，不改变 DELETE 合同。核对响应绑定发起操作的 day 和选择代际，日期切换后不得覆盖新日或自动切回旧日。M2.5 的 mixed timeline 使用独立 enhanced DTO 后，legacy create/update/delete 成功或 uncertain delete reconciliation 完成时，Today 必须重新 GET 当前 Day 的 enhanced authoritative timeline；不得用旧 mutation response 的 legacy-only snapshot 覆盖 mixed state。后续 M3/M4 必须沿用权威读取和明确的 expected-version 合同，不能静默覆盖旧顺序。
 - 未来重新考虑条件：M3/M4 的冲突测试证明当前响应结构不足，或产品正式引入可恢复删除、操作日志或多用户编辑。
+
+## D-015：TripEvent 是 canonical entity，ItineraryItem 是 daily projection
+
+- 状态：已接受
+- 背景：住宿和跨日交通需要在多个 Day 展示，但复制完整业务详情会导致入住/退房或起点/终点漂移。
+- 决策：结构化旅行事项由一个 `TripEvent` 保存 canonical 业务数据；一个或多个 `ItineraryItem` 只作为按日时间线 projection，负责 Day、position、展示字段和 projection-level 状态。
+- 原因：为多日事项建立唯一事实源，同时复用现有按日时间线、排序和状态模型。
+- 影响：Event 创建、编辑和删除必须原子协调全部 projections；地图按 role-aware logical occurrence 使用 canonical Event 的 primary/origin/destination Place relations，Event-backed compatibility `projection.place_id` 不另算同一 semantic endpoint，legacy item 才只使用 projection Place。地图不得按全局 Place ID 去重真实重复停靠；备份也按 Event/Projection 分工，均不得把 projection 或 `details_json` 变成第二份业务事实源。
+- 已拒绝方案：仅增加 `linked_group_id`；在多条 item 中复制完整 `details_json`；把所有 subtype 字段堆到 `itinerary_items`。
+- 未来重新考虑条件：实践证明 canonical Event 无法表达必要的独立 projection 语义，且有经过测试的替代模型。
+
+## D-016：M2 legacy item 保持 legacy，不做推断性迁移
+
+- 状态：已接受
+- 背景：M2 item 只有通用类型和文本，信息不足以可靠推断 category、subtype 或多日业务关系。
+- 决策：既有 item 保持 `event_id=NULL`，不自动转换为 `TripEvent`，继续通过冻结的 legacy API 创建、读取、编辑和删除。
+- 原因：避免猜测业务语义、改变既有数据或破坏 M0—M2 合同。
+- 影响：M2.5 及后续时间线必须同时支持 legacy item 和 Event projection；完整 JSON 也需保留两种形态。
+- 已拒绝方案：按 `item_type` 自动批量转换；首次编辑时静默升级；用标题关键词推断 subtype。
+- 未来重新考虑条件：用户明确批准独立、有预览和回滚保护的 legacy conversion 工具。
+
+## D-017：Event-backed projection 只通过 Event API 管理
+
+- 状态：已接受
+- 背景：单独编辑或删除 arrival、departure、check-in 或 check-out 会破坏 canonical Event 与其他 projection 的一致性。
+- 决策：Event-backed projection 不允许通过 legacy item mutation 单独编辑或删除；此类请求返回结构化 `event_managed` 冲突。guard 位于数据库 mutation 边界，并必须在任何 Event create API 可以写入 projection 之前交付；业务修改统一进入 Event API。
+- 原因：把一致性边界放在服务端，不能依赖前端隐藏按钮。
+- 影响：Today 必须根据资源类型进入 legacy editor 或 Event editor；guard 前置是 Event create 的硬依赖，不能只靠前端隐藏；M3 排序仍可只修改 projection position。
+- 已拒绝方案：单 projection 修改后异步同步其他行；把 item mutation 静默转发为 Event mutation；只做前端限制。
+- 未来重新考虑条件：出现有明确产品语义、允许单 projection 独立编辑的字段，并完成数据职责 review。
+
+## D-018：M2.5 manual-first，交通自动识别延后
+
+- 状态：已接受
+- 背景：当前没有已批准、合法且稳定的 Flight、Train 或 Ferry 数据 provider。
+- 决策：M2.5 所有 category/subtype 必须只靠手工填写即可完整 CRUD；不建设 transport adapter、lookup API、自动识别入口或 fake provider infrastructure。
+- 原因：先交付可靠闭环，避免把抓取或未授权、不稳定接口变成核心依赖。
+- 影响：每个未来 transport provider 必须在数据源批准后独立实现、review、提交，再在新的 session 增加前端入口。
+- 已拒绝方案：抓取 12306 或票务网站；先建通用 fake transport provider 平台；把 Flight provider 作为 M2.5 gate。
+- 未来重新考虑条件：某类 transport 获得合法、稳定、覆盖满足需求并经用户批准的数据源。
+
+## D-019：time_mode 对用户隐藏并由后端推导
+
+- 状态：已接受
+- 背景：`fixed/suggested/flexible` 是内部显示和兼容概念，用户无法稳定理解或正确选择。
+- 决策：保留数据库和旧 API 的兼容 `time_mode`；新 Event API 不接收用户值，新 UI 不展示字段或枚举。后端推导为：transport 与 lodging 固定为 `fixed`；activity/dining 只有 `reservation_status=confirmed` 且有明确时间时为 `fixed`；activity/dining/other 有时间但不满足前述硬预约条件时为 `suggested`；无时间为 `flexible`。
+- 原因：减少表单认知负担，并保证同类事项得到一致语义。
+- 影响：推导真值表必须有后端单元测试；legacy item 合同保持不变。
+- 已拒绝方案：继续显示下拉框；由前端推导并信任提交；删除旧列并破坏兼容。
+- 未来重新考虑条件：产品引入了比当前三值更清晰、可验收的用户时间承诺概念。
+
+## D-020：M2.5 Place provider 为 AMap 与 manual，Google 延后
+
+- 状态：已接受
+- 背景：默认手填地点容易产生模糊或不可导航位置，但未来旅行区域可能需要非高德 provider。
+- 决策：M2.5 实现 AMap 搜索/详情和 manual fallback；Place 保存通用 provider/reference、抓取时间、坐标系和复核状态；Google 只保留扩展边界，不发送请求。Provider-backed Place 按 provider/ref 复用；新建 manual Place 使用稳定 Place UUID，固定为 `source_provider=manual`、`source_ref=NULL`、`needs_location_review=true`。0001 已复核 legacy Place 的坐标兼容状态按 D-029 保留，不能套用新建 draft 默认值覆盖。
+- 原因：满足当前中国旅行精确地点需求，同时避免把高德 POI ID 当成通用标识。
+- 影响：不按名称自动合并；保留 `amap_poi_id` 兼容；未知坐标系不得静默转换。Manual Place 通过 Event mutation 的嵌套 draft 原子创建或复用，不先留下无意 orphan；详细幂等身份见 D-030。
+- 已拒绝方案：仅手工地点；名称去重；把 Google ID 写进 `amap_poi_id`；M2.5 同时接入 Google。
+- 未来重新考虑条件：Google provider 在 Iteration 1.5 或以后获得明确产品范围、凭据和坐标转换策略。
+
+## D-021：Iteration 1 的 AMap secret 仅使用环境变量
+
+- 状态：已接受
+- 背景：当前工程规则要求所有秘密使用环境变量，且 M2.5 不需要网页 credential 管理。
+- 决策：AMap Web Service Key 在 Iteration 1 仅由后端环境变量读取；缺 Key 时 provider 为 unconfigured，manual 和核心 CRUD 继续可用。
+- 原因：保持当前单 VM 部署和秘密边界简单，不提前建设产品化管理设施。
+- 影响：raw Key 不得进入前端、日志、错误、OpenAPI 示例、旅行 JSON 或仓库；应用启动和 manual-first 核心实现不得依赖外部连接测试。Configured AMap live acceptance 可以在核心集成后独立执行；没有合法 Key/目标 VM 时不得把 skipped 记作通过，也不得宣称 AMap provider 已完整验收。只要当前 requirements source 仍要求该验收，12F 未通过就必须保持 M2.5 未完成；任何缩减都受 D-036 的正式需求变更 gate 约束。
+- 已拒绝方案：`0600` secret file、SQLite secret store、加密 credential store、前端持有 Key。
+- 未来重新考虑条件：Iteration 1.5 按 D-022 完成独立 governance/security review，并取得修改现行 no-account 与 secrets environment-only 规则的明确批准。
+
+## D-022：Provider/admin Dashboard 延后到 Iteration 1.5
+
+- 状态：已接受
+- 背景：Dashboard 会引入独立认证、CSRF、credential 生命周期和产品化运维边界，超出私人 Iteration 1 闭环。
+- 决策：M2.5 和余下 Iteration 1 不实现 admin Dashboard、admin auth、网页 Key CRUD、secret file 或 key rotation。Provider/admin settings、管理员认证、网页 credential 管理和可能的非环境变量 secret storage 只作为 Iteration 1.5 contingent candidates，不构成实施授权。
+- 原因：避免为单个环境变量 Key 提前引入账号和秘密管理系统。
+- 影响：`PLAN_ITERATION_1_5.md` 只有 Iteration 1 完成、review 和冻结后才创建。在把上述候选写入正式可执行计划前，必须独立进行 governance/security review：明确管理员运维身份是否构成 D-001 所称 account system；显式修改、替代或限定 `AGENTS.md` 的 no-account 与 secrets environment-only 规则；重新评估 secret threat model、backup、Docker/self-hosting 场景；同步更新本文件。治理变更获批前不得实现 admin auth、credential CRUD，也不得把 secret 从环境变量移入 file/database。D-001 与 Iteration 1 env-only 合同当前继续有效。
+- 已拒绝方案：因 Tailscale 私网而提供无认证 Dashboard；在 M2.5 建最小 admin；把 raw Key 存旅行 SQLite。
+- 未来重新考虑条件：Iteration 1.5 requirements baseline 完成上述独立 governance/security review，并取得修改现行工程规则的明确批准。
+
+## D-023：同日 transport 只生成一个 single projection
+
+- 状态：已接受
+- 背景：同日交通在按日时间线上生成 departure 和 arrival 两行会增加重复视觉内容和操作歧义。
+- 决策：出发和到达本地日期相同时生成一个 `single` projection：`planned_start` 为出发端当地时间，`planned_end=NULL`，`place_id` 在可用时使用 origin Place，title 显示完整 origin → destination；到达日期/时间、destination 和两端 timezone 由 canonical Event metadata 提供给 enhanced timeline。跨日 transport 的 departure/arrival projection 各自只表达所在日期的当地 `planned_start`，`planned_end` 可以为空。
+- 原因：保留完整交通语义，同时让同一 Day 时间线保持简洁。
+- 影响：`departure_date`/`arrival_date` 是各端当地日期；arrival date 早于 departure date 或 timezone 非法时拒绝。两端 IANA timezone 都存在时验证 arrival instant 严格晚于 departure instant，否则拒绝；任一端 timezone 缺失时不按当地钟面推断实际先后，无论钟面正序或倒序，preview 都必须给出“时间顺序未验证” warning，且不得伪造 duration。旧 legacy DTO 必须能安全解码 single projection，新 UI 通过 Event metadata 展示完整起止信息。
+- 已拒绝方案：所有 transport 永远两条；只保留 departure；把同日交通拆成两个独立 Event。
+- 未来重新考虑条件：真实手机 QA 证明 single projection 无法清楚展示或导航起终点，并经产品决策修订。
+
+## D-024：跨日 transport 与 lodging 使用固定角色投影
+
+- 状态：已接受
+- 背景：跨日交通和住宿必须在对应日期可见，同时仍属于同一个业务事项。
+- 决策：跨日 transport 生成 `departure` 与 `arrival`；lodging 无论同日或跨日始终生成 `check_in` 与 `check_out`；activity、dining、other 生成 `single`。Reconciliation 的 identity 固定为：role 不变保留原 ID；`single → departure + arrival` 时原 single ID 改作 departure 并新建 arrival；`departure + arrival → single` 时保留 departure ID 改作 single 并删除 arrival；lodging 普通日期编辑保留 check-in/check-out 各自 ID。禁止删光后随机重建。
+- 原因：角色明确、可确定生成，并避免跨日事项在某一天缺失。
+- 影响：Event 日期变化必须原子 reconciliation，并按 D-033 保持确定位置；任一日期超出 Trip 或缺 Day 时整体拒绝，不自动扩展 Trip。M5 引入 projection-level 用户状态后，若 reconciliation 将删除带非默认状态的数据，默认返回结构化 warning/conflict；只有显式用户确认后才可重置，不得静默删除，确认 UX 必须在 M5 前冻结。
+- 已拒绝方案：只在开始日显示；每个角色独立 canonical item；自动扩大 Trip 日期。
+- 未来重新考虑条件：产品正式加入新的多日 category 或不同角色集合。
+
+## D-025：M2.5 projection 只追加到 Day 尾部
+
+- 状态：已接受
+- 背景：M2 只支持尾部创建，而完整 position 插入和排序属于尚未开始的 M3。
+- 决策：M2.5 新 projection 只追加到对应 Day 尾部；同一 mutation 对每个受影响 Day 的 `order_version` 至多递增一次。
+- 原因：避免通过 Event 创建提前实现 M3，并保持冻结 M2 顺序语义。
+- 影响：projection review 必须明确显示受影响日期和尾部追加。M3 再统一排序 legacy item 与 Event projection，并为new UUID的single、lodging和跨日transport Event create以fingerprint v4接受完整per-Day expected order versions与per-role target positions；服务端必须重新计算并精确校验角色/日期集合，任一冲突零写入。Existing UUID必须先按D-031的stored历史版本重放，不能被v4 required fields阻断；同日lodging full reorder也必须保持check-in早于check-out。
+- 已拒绝方案：M2.5 表单选择任意位置；按 planned time 自动插入；创建后静默重排整天。
+- 未来重新考虑条件：M3 完成并提供正式 reorder contract。
+
+## D-026：M2.5 每个最小微里程碑使用独立 Codex session
+
+- 状态：已接受
+- 背景：M2.5 同时涉及兼容清理、migration、领域模型、事务、wizard 和真实 provider，单次大提交难以 review 和回退。
+- 决策：`PLAN_M2_5.md` 的每个最小单元，包括带字母子里程碑，独立执行实现、定向测试、review 修复和完整 verify；由用户提交后，新 session 才能开始下一单元。
+- 原因：缩小变更面，使 review finding 在同一上下文修复，并保留明确提交边界。
+- 影响：Codex 不执行 Git 写操作；不得把多个字母子里程碑合并到一次 session。
+- 已拒绝方案：一次完成整个 M2.5；review 后留待下一 session 修复；跨微里程碑共享未提交工作区。
+- 未来重新考虑条件：M2.5 完成后，是否提升为全仓库规则由独立决策处理。
+
+## D-027：Iteration 1 JSON restore 只接受空目标
+
+- 状态：已接受
+- 背景：把 backup restore 当作对非空正式数据的覆盖、合并或可重复写入会造成重复、冲突或数据丢失。
+- 决策：Iteration 1 的 JSON restore 只允许写入空目标数据库，或由后续正式计划明确界定的空 Trip store。第一次成功后，同一目标已非空，第二次 restore 必须返回结构化 conflict 且数据库完全不变；相同输入不得被视为幂等成功。
+- 原因：保持恢复语义简单、可验证，并把正式数据保护放在便利性之前。
+- 影响：M6 必须测试首次空目标成功和第二次 conflict 的逐表不变性。M11 seed 的幂等导入是独立合同，不能用于放宽 restore。
+- 已拒绝方案：覆盖非空库；合并导入；相同 backup 对非空目标重复执行并返回成功。
+- 未来重新考虑条件：独立设计出可预览、可回滚、可处理引用与业务冲突的 merge/restore 产品合同。
+
+## D-028：Iteration 1 使用确认后的直接删除，恢复能力延后
+
+- 状态：已接受
+- 背景：M2 已采用二次确认后的直接删除，而在 M2.5 同时引入 soft delete 会扩大 schema、API、备份和 UI 范围。
+- 决策：Iteration 1 与 M2.5 继续使用二次确认后的直接删除；legacy item 保持当前语义，Event 删除在一个事务中删除全部 projections，但不删除引用的 Place。Soft delete、recycle bin 和恢复 UI 属于 Iteration 2。
+- 原因：维持冻结合同和清晰事务边界，同时避免半套恢复机制。
+- 影响：所有 Event 删除都必须原子且无孤儿；Iteration 1 不得以“以后恢复”为由弱化删除确认。若要提前 soft delete，必须先正式修改 ROADMAP 和本决策。
+- 已拒绝方案：M2.5 顺便增加 deleted_at；只软删除 Event 但保留可见性不明的 projections；在无恢复 UI 时混用软删和硬删。
+- 未来重新考虑条件：Iteration 2 正式规划回收站、保留期限、backup 交互和恢复权限。
+
+## D-029：Legacy provider identity 与坐标信任独立回填
+
+- 状态：已接受
+- 背景：0001 允许重复非空 `amap_poi_id`，也允许无 POI ID 的 Place 以合法坐标和 `needs_location_review=false` 通过冻结 M2 导航；当前 M2 navigation 已把所有这类坐标作为 Gaode coordinates 使用。把 provider identity 与 coordinate trust 绑定，会在升级时错误禁用已经复核的 P0 导航。
+- 决策：Provider identity 仍按 POI ID 独立回填：非重复且非空的 `amap_poi_id` 成为 authoritative AMap identity；重复组按 `created_at`、再按 `id` 选择唯一 authoritative row；其余 duplicate 及无 POI ID row 不删除、不合并、不改引用，使用 manual identity、`source_ref=NULL`，并保留旧 POI ID 作为非 authoritative compatibility information。Coordinate trust 独立依据冻结 legacy 状态回填：migration 前坐标成对合法且 review=false 的 row 一律保持 review=false 并标为 `gcj02`，包括无 POI 和被降级 duplicate；migration 前 review=true，或坐标缺失、不成对、非有限、越界的 row 标为 `unknown`、review=true。允许 legacy `manual/null ref/gcj02/review=false`。
+- 原因：`manual` 只表示没有 authoritative provider identity，不表示坐标从未核实。把 legacy reviewed coordinates 标为 `gcj02` 不是根据 POI ID 推断，而是保留 M2 已明确接受并用于高德导航的历史行为；同时未复核或非法坐标不会因 POI ID 获得信任。
+- 影响：provider/ref 唯一约束只覆盖 `source_provider=amap` 且 ref 非空的 authoritative row；迁移必须测试重复组、稳定 tie-break、被引用行、重复启动、reviewed legacy 导航保留与 unreviewed 导航禁用。被降级行的旧 `amap_poi_id` 不再决定 provider identity。新建 `ManualPlaceDraft` 仍固定 review=true，不得借用本兼容规则。
+- 已拒绝方案：按名称合并；删除重复行；重写 ItineraryItem 引用；让多行共享 authoritative AMap ref；只凭 POI identity 信任坐标；把所有 manual identity 坐标都降级为 unknown；把所有旧坐标无条件标记为 GCJ-02。
+- 未来重新考虑条件：M7 提供有预览和引用保护的人工 Place merge/review 产品能力。
+
+## D-030：Manual Place 作为 Event mutation 的嵌套原子输入
+
+- 状态：已接受
+- 背景：先单独创建 Place、再创建 Event 会在后续 Event 失败时留下用户无意产生的 orphan，也无法让 no-key fallback 与 Event 重放共享一个事务边界。
+- 决策：M2.5 使用嵌套 `ManualPlaceDraft`；客户端稳定 Place UUID 是幂等身份。不存在则在 Event transaction 中创建；相同 manual UUID/规范化 payload 复用；不同 payload 返回 `idempotency_mismatch`；UUID 已属于 provider-backed Place 时返回 `place_identity_conflict`。同一地点槽位的 existing Place ID、ProviderPlaceSelection 与 ManualPlaceDraft 三个 tagged branch 互斥。
+- 原因：让 Place、Event、projections、positions 和 Day versions 原子提交，并使响应丢失后的重放不会复制 Place。
+- 影响：Event 失败回滚新 Place；manual 固定 `source_ref=NULL`、`needs_location_review=true`，不按名称合并。M2.5 不提供独立 public manual Place POST；独立地点库创建/编辑属于 M7。AMap selection 按 D-034 先在事务外完成服务器权威解析，再在同一 Event transaction 中收敛为 provider/ref create-or-reuse；不得先留下孤立 Place。
+- 已拒绝方案：前端串行调用两个独立 mutation；以名称作为 manual 幂等键；允许客户端把手工坐标直接标记为已核实；默认把手工坐标当成 GCJ-02。
+- 未来重新考虑条件：M7 正式设计独立 Place library mutation，并仍能证明重放、引用和 orphan 语义安全。
+
+## D-031：Event create 使用不可变、带版本的原始请求 fingerprint
+
+- 状态：已接受
+- 背景：稳定 UUID 需要让响应丢失后的 create 重试安全收敛；但 Event 之后可以编辑，当前 canonical state 不再等于原始 POST，不能据此判断延迟重放是否相同。
+- 决策：`trip_events` 保存不可变的 `create_fingerprint` 和正整数 `create_fingerprint_version`。Fingerprint 对服务端验证和规范化后的原始 create request 计算 SHA-256 或 schema review 批准的等价稳定 digest；排除服务器时间戳、mutable Event version、派生 projection/time mode、server-generated Day version、provider raw payload和响应 metadata。Create-contract 版本链冻结为：v1 支持无 Place/existing Place；v2 新增 AMap ProviderPlaceSelection且只把 stable provider/ref纳入 digest；v3 新增 ManualPlaceDraft stable ID与规范化用户内容；v4 由M3为new UUID加入day_versions/projection_targets。Version表示请求规范化合同，不是migration version；每个Event永远保留创建时的digest/version，普通edit、M4 schedule mutation和M5 status都不得修改。
+- 原因：原始请求的不可变证据使 create→edit→延迟原 POST 仍能安全返回当前 Event，同时让同 UUID 的不同原始请求稳定冲突。
+- 影响：0003 首次提交必须提供最终通用存储位置，并 review尚无create API的中间nullable/NOT NULL策略；后续版本不得修改0003。Create handler 的 Phase 0 只解析 Event UUID，不执行最新版完整 DTO validation、provider HTTP 或 SQLite write transaction。Existing UUID 先读取 stored version，再以对应历史 decoder/canonicalizer 比较 fingerprint：相同则返回当前 canonical Event，不同则返回 `idempotency_mismatch`；两条路径均为零 provider HTTP、零 DB write，即使 v2 incoming `source_ref` 不同也不得先查询 AMap。只有 new UUID 才使用当前 contract 完整校验，并在需要时完成 provider resolution 后开启写事务。Provider Place update 是独立 mutation，仍须在写事务外解析 provider。每个新版本只能新增此前非法的输入 branch 或字段合同，历史合法 canonical bytes、stored digest 与 decoder 永久保留。
+- 已拒绝方案：从当前 Event details 重建原始 POST；Event edit或版本升级时重算 fingerprint；只按 UUID 无条件接受；用最新版DTO先拒绝old UUID；让服务器抓取的AMap详情进入v2 digest；在07C后改写已提交0003。
+- 未来重新考虑条件：需要v5或更高create contract，并能先冻结历史decoder、canonical byte fixtures及现有UUID dispatch兼容方案。
+
+## D-032：Persisted Event 的 category/subtype 不可变
+
+- 状态：已接受
+- 背景：不同 Event 类型拥有不同 details schema、business semantics 和 projection role set；即使当前都生成 single，未来 projection-level 状态也可能不同。通用类型转换会迫使 reconciliation 猜测 identity 或静默丢失数据。
+- 决策：Event 创建成功后 category/subtype 在 M2.5 和 Iteration 1 中不可变。Create wizard 可在提交前切换类型；Edit wizard 固定 persisted 类型并只编辑对应 subtype 字段。需要改变类型时，用户创建新的正确 Event，再明确确认删除旧 Event；update 不自动 delete+create。
+- 原因：保持 schema、canonical identity、projection reconciliation 和未来状态安全边界可验证。
+- 影响：08A 只处理同一 subtype 内因日期变化产生的 role reconciliation：同一 transport subtype 的 single↔pair、lodging 固定 pair、activity/dining/other 固定 single。Update DTO 不接受类型字段，或要求与 persisted value 完全一致；变化返回 08A 冻结的结构化 immutable error 且零写入。
+- 已拒绝方案：跨 category 转换；flight→train、attraction→experience 等 subtype 转换；因 role 相同而允许转换；把类型转换隐式实现为 delete+create。
+- 未来重新考虑条件：独立产品需求定义了有预览、显式身份/状态映射、事务与备份保护的 Event conversion workflow。
+
+## D-033：Projection reconciliation 使用相对保序压缩与确定性尾部追加
+
+- 状态：已接受
+- 背景：Event schedule 编辑可能保留 projection role、把 role 移到另一 Day、产生新 role，或让 lodging 两个 roles 汇合到同一 Day。只冻结 ID mapping 而不冻结 position 会复用错误的 numeric position、扰乱无关项目或反转 check-in/check-out。
+- 决策：Projection identity 与 Day 都不变时保留 ID 及其相对于该 Day 其他 surviving items 的顺序，而非原 numeric position。每个受影响 Day 先取得 mutation 前权威序列，移除 leaving projections，再按 surviving items 原相对顺序稳定压缩为 `0..n-1`；因此前方项目离开时 retained projection 的数值 position 可以确定性减小。Retained ID 改 Day 与 new ID/role 均追加目标 Day 尾部；同一 mutation 有多个 projections 进入同一 Day 时形成 semantic-order 连续 tail block。Lodging 固定 `check_in→check_out`；若一个 role 原地保留、另一个进入且简单尾部插入会反转，则保留两个 ID、从 survivors 中取出原 role，并把两者一起按该顺序移为尾部 block。若两者原已在同 Day 且 membership 不变，则在稳定压缩后保留其原有合法相对顺序，不要求相邻。最终 positions 严格连续，其他 survivors 的相对顺序不变。
+- 原因：在M2.5 tail-only范围内提供唯一、可重放、不会借机插入中部的结果，同时保护lodging语义顺序。
+- 影响：只有实际成员或顺序变化的 Day 递增 `order_version`，每 Day 每 mutation 至多一次；expected Event 或任一 Day version 冲突逐表零写入。“position preservation”统一表示 deterministic compaction 后的 stable relative ordering，不表示保留原数值。M3 full-sequence reorder同样不得反转同日lodging role order。M4 只继承本决策的稳定 identity/role/state 映射，不继承 M2.5 的 tail placement；M4 最终位置只由验证后的 `projection_targets` 决定。
+- 已拒绝方案：复用旧Day numeric position；所有retained role都尾部重排；删光重建；以planned time自动排序；静默纠正非法M3 reorder。
+- 未来重新考虑条件：M2.5 需要改变 tail-only 默认 placement，或未来 schedule contract 需要替代已经在 M4 冻结的 target-driven placement。
+
+## D-034：AMap provider-backed Place 必须由服务器按 ref 重建权威详情
+
+- 状态：已接受
+- 背景：Frontend从AMap search/details API看到的名称、地址和坐标仍属于可篡改客户端输入；仅做shape validation不能证明持久化数据来自AMap，也可能把伪造坐标升级为可导航地点。
+- 决策：客户端稳定业务输入只有`ProviderPlaceSelection {provider=amap, source_ref}`。Backend必须在SQLite write transaction之外使用server-held Key调用AMap官方详情能力，验证returned ref、必需字段和坐标后生成authoritative normalized candidate；网络结束后才开启事务，原子create/reuse Place、Event、projections、positions和Day versions。客户端hint、坐标、地址、provider metadata和review状态均不构成权威来源。
+- 原因：在不持有数据库写锁联网的同时，重建可审计的provider信任链，阻止客户端伪造可导航AMap Place。
+- 影响：只有完整验证的POI可保存为amap/ref/gcj02/review=false；timeout、auth/quota、missing/malformed response、ref mismatch或非法坐标返回脱敏provider error且零写入，用户可改用ManualPlaceDraft。Fingerprint v2只使用稳定provider/ref，不使用可能随时间变化的服务器详情。Existing UUID 的 create replay 必须先按 D-031 比较 stored v2 fingerprint：匹配时直接返回当前 Event，不匹配时直接 409；两者都不得调用 AMap 或开启写事务。只有 new Event create、preview 或独立 Event update 中的新 provider selection 才执行服务器权威解析。
+- 已拒绝方案：信任frontend回传detail；在SQLite write lock内查询AMap；以客户端`review=false`作为权威；先独立创建Place再创建Event；把raw provider response持久化。
+- 未来重新考虑条件：引入另一Place provider时，为该provider独立冻结等价的服务器信任与坐标合同。
+
+## D-035：M4 后 schedule 变化只能通过并发安全的 Event schedule mutation
+
+- 状态：已接受
+- 背景：M2.5 generic Event update允许同subtype日期变化并采用tail reconciliation；M3/M4支持任意position后，若继续只凭Event version修改日期，会绕过affected Day order versions并使用陈旧位置。
+- 决策：M4上线后generic Event update只处理不改变projection Day mapping或role set的字段；schedule-changing请求返回`event_schedule_mutation_required`且零写入。专用schedule mutation携带expected Event version、old/new union的exact Day versions、updated schedule和所需projection targets，计算old/new plans后原子验证及reconcile。M4 只沿用 M2.5 的 stable projection identity/role/state mapping，不沿用 retained/new projection 自动尾部追加的 placement；验证后的 `projection_targets` 是 resulting positions 的唯一事实源，服务端据此构造最终 Day sequences 并校验 semantic ordering。Simple move只适用于activity/dining/other和same-day transport；same-day transport整体把departure/arrival date都改为target Day并保持times/timezones/places及single role。Cross-day transport、lodging和same-day→cross-day只能使用完整canonical schedule edit，不能单独移动projection。
+- 原因：让所有会改变Day membership或role set的路径经过同一并发和顺序保护，关闭generic PATCH旁路。
+- 影响：任一Event/Day/membership/Trip/role/position冲突返回结构化409且Event、fingerprint、projections、positions和Day versions零变化；成功时每个实际变化Day只增版一次。Retained ID 跨 Day 不得被强制尾部追加；用户提交中部 target 时必须落在规范化后的准确 target position，尾部也必须作为显式 target 提交。M4实现必须包含direct generic PATCH bypass与“M2.5 tail policy 不覆盖 target”回归。
+- 已拒绝方案：继续让generic PATCH暗中tail reconcile；只校验Event version；same-day transport只改一端日期；允许multi-role projection独立move。
+- 未来重新考虑条件：出现已冻结的新schedule operation，并能证明仍覆盖所有affected Day versions和positions。
+
+## D-036：AMap live acceptance 的 scope reduction 必须先修改正式需求源
+
+- 状态：已接受
+- 背景：`PRODUCT_SPEC.md` 是正式 requirements source，当前 M2.5 范围要求 configured AMap 在合法 Key 与目标 VM 上完成独立 live acceptance。仅在 STATUS 或 ROADMAP 标记 deferred 不能改变产品合同，也不能满足 M3 的 “M2.5 complete” prerequisite。
+- 决策：正常完成路径要求 12F 通过。若合法 Key、目标 VM 网络/权限或其他明确外部验收条件不可用，12F 必须标记 `BLOCKED / NOT PASSED`，M2.5 保持未完成且不得进入 M3。只有用户明确批准一个独立 requirements change session，并按实际影响修改 `PRODUCT_SPEC.md`、`PLAN_ITERATION_1.md`、`PLAN_M2_5.md`、`DECISIONS.md`、`TEST_PLAN.md`、`ROADMAP.md` 与 `STATUS.md`，通过定向 review 且由用户提交该需求变更后，才可按新合同判断缩减范围完成；其中 PRODUCT_SPEC 与 Iteration 1 plan 必须实质重定义 acceptance/completion scope，不能只改状态文本。
+- 原因：保证范围缩减经过唯一需求源和依赖计划的正式变更，而不是由外部环境或 Codex 自行降低验收标准。
+- 影响：12A—12E manual/no-key 核心可以独立完成和提交，但在当前合同下 12F skipped、deferred 或 unavailable 均不等于通过。Codex 不得自动修改要求；没有正式 scope revision 时，M2.5 和 M3 gate 继续保持 open/blocked。
+- 已拒绝方案：只更新 STATUS/ROADMAP；把 skipped live test 记作通过；环境缺失时自动降低范围；先进入 M3 再补 12F。
+- 未来重新考虑条件：用户发起并批准独立 requirements change，且上述正式需求、测试、路线和状态文档完成一致修改、review 与提交。

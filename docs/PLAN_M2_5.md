@@ -1,0 +1,680 @@
+# TripTrack M2.5 详细实施计划
+
+## 文档信息
+
+- 状态：Pre-review Draft；第五轮 strictly-scoped closure review 为 No P0、2 个 P1、2 个 P2、FAIL，当前 4 个 finding 的修复候选在 final closure check 通过前尚未冻结、不可提交。
+- 日期：2026-08-09。
+- 基线分支：`iteration-1`。
+- 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`。
+- 需求源：`docs/PRODUCT_SPEC.md` 1.1。
+- 上层路线：`docs/PLAN_ITERATION_1.md` 与 `docs/ROADMAP.md`。
+- 适用范围：只适用于 M2.5；不得据此开始 M3 或 Iteration 1.5。
+
+本文件是 M2.5 唯一详细可执行计划。上层文档定义稳定产品合同和里程碑归属，本文件定义一次 session 可实现、测试、review 和提交的最小执行单元。
+
+## 1. 目标与范围
+
+M2.5 在冻结的 M2 与尚未开始的 M3 之间，引入：
+
+- Manual-first `TripEvent` canonical business entity。
+- 一个或多个按日 `ItineraryItem` projections。
+- Category/subtype-specific 手工创建、编辑和删除。
+- 保存前 projection review 与原子 mutation。
+- UI 隐藏、后端推导的兼容 `time_mode`。
+- AMap 地点搜索、选择、详情确认、Place 创建或复用。
+- Manual Place fallback 与 future Google Place provider 边界。
+- Legacy M2 item 与 Event-backed projection 共存。
+
+所有类别必须在没有交通班次 provider、没有 AMap Key 或 AMap 暂时失败时，仍可通过手工填写完成核心 Event CRUD。
+
+## 2. 明确不做
+
+- Flight、Train、Ferry 自动识别。
+- Transport lookup API、adapter、前端入口或 fake provider infrastructure。
+- 12306、票务网站或其他未授权网页抓取。
+- 管理员 Dashboard、admin auth、CSRF、secret file、网页 Key CRUD 或 key rotation。
+- Google 实际请求。
+- 任意位置插入、完整排序、拖动和 projection 手工跨日期移动。
+- 地图、每日 notes、alternatives、图片、PWA 或 Iteration 1.5 产品化。
+- 修改冻结的 `0001_core_schema.sql`、M1/M2 既有响应 shape 或 legacy item 语义。
+
+## 3. Session、review 与提交规则
+
+1. 每次 Codex session 只能选择下文一个最小单元。带字母的子里程碑也是独立单元。
+2. 不得把 04A/04B、05A—05D、07A—07D、08A/08B、10A—10F、11A/11B/11C1/11C2/11D—11F 或 12A—12F 合并到一个 session。
+3. 一个单元内固定执行：实现 → 定向测试 → `/review` → 同 session 修复 → 重跑定向测试 → 完整 `./scripts/verify.sh`。
+4. Review 发现的问题必须在当前 session 修复；不得带着失败进入下一单元。
+5. Codex 不执行 Git 写操作。验证和 review gate 通过后，由用户在普通终端提交。
+6. 用户提交当前单元后，下一单元必须在新的 Codex session 开始。
+7. 每次开始都按 `AGENTS.md` 读取需求源、当前计划、STATUS、DECISIONS 并汇报 `git status`。
+8. 自动测试只使用临时数据库；不得读取或修改 `data/phone-qa.db`，不得创建或写入 `data/travel.db`。
+
+## 4. 全局冻结合同
+
+### Manual-first 与分类
+
+- `transport`：`flight`、`train`、`ferry`。
+- `lodging`：`lodging`。
+- `activity`：`attraction`、`check_in_spot`、`experience`。
+- `dining`：`breakfast`、`lunch`、`dinner`、`cafe`、`other_dining`。
+- `other`：`other`。
+
+所有 subtype 先完成手工模式。字段、requiredness 与值语义的唯一正式来源是 `PRODUCT_SPEC.md` 的“Category/subtype 与字段合同”；本计划和测试计划只引用该矩阵，不定义第二套字段。AMap 只增强 Place 选择，不得成为 Event 保存的硬依赖。
+
+Event 创建成功后 category/subtype 不可变。Create wizard 可以在提交前切换类型并确认丢弃不兼容 draft 字段；Edit wizard 固定 persisted category/subtype，只编辑该 subtype 的业务字段，不提供类型转换。需要改变类型时由用户新建正确 Event，再明确确认删除旧 Event；update API 对类型变化零写入并返回 08A 冻结的结构化 immutable error。
+
+### Legacy compatibility
+
+- 既有 M2 item 保持 `event_id=NULL`，不自动转换或推断。
+- Legacy item 继续通过冻结 API 创建、读取、编辑和删除。
+- Event-backed projection 不允许通过 legacy item mutation 单独编辑或删除，返回结构化 `event_managed` 冲突。
+- 该 guard 必须位于数据库 mutation 边界，并在任何 Event create API 能写入 projection 之前完成。
+- 新数据库列不得改变 M1/M2 exact response shape；扩展表读取必须使用明确列清单。
+
+### Time mode
+
+- Transport projection：`fixed`。
+- Lodging check-in/check-out：`fixed`。
+- Activity/dining 的 `reservation_status=confirmed` 且有具体时间：`fixed`。
+- Activity/dining/other 有时间但不是硬预约：`suggested`。
+- 无时间：`flexible`。
+
+新 Event API 不接收用户选择的 `time_mode`；新 UI 不显示 `time_mode` 或枚举名称。
+
+### Projection
+
+- 同日 transport：`single`。
+- 跨日 transport：`departure` + `arrival`。
+- Lodging：始终 `check_in` + `check_out`。
+- Activity/dining/other：`single`。
+- 新 projection 只追加到 Day 尾部。
+- 一次 Event mutation 对每个受影响 Day 的 `order_version` 至多递增一次。
+- 任一 Event 日期超出 Trip 或缺少对应 Day：整体原子拒绝，不自动扩展 Trip。
+
+同日 transport 的冻结兼容编码是：`event_role=single`，`planned_start` 使用出发端当地时间，`planned_end=NULL`，展示标题包含完整 origin → destination，legacy `place_id` 在可用时指向 `origin_place_id`；到达日期/时间、destination 和两端 timezone 通过 canonical Event metadata 暴露给 enhanced timeline。新 UI 必须用该 metadata 展示完整起止信息，旧 legacy Day DTO 仍须安全解码此 projection。
+
+跨日 transport 的 `departure` projection 只用出发端当地时间作为 `planned_start`，`arrival` projection 只用到达端当地时间作为 `planned_start`；二者 `planned_end` 可以为空。`departure_date`/`arrival_date` 均为各端当地日期：到达日期早于出发日期或 timezone 非法时拒绝；两端 IANA timezone 都存在时，实际 arrival instant 必须严格晚于 departure instant，否则拒绝。任一 endpoint timezone 缺失时不得按当地钟面大小推断实际先后，无论钟面正序或倒序，preview 都必须给出“时间顺序未验证” warning；只有实际 chronology 可以证明时才不显示 warning，且任何路径不得伪造 duration。
+
+Projection reconciliation 必须保持稳定 identity：role 不变时保留 ID；`single → departure + arrival` 时原 single ID 改作 departure，并新建 arrival；`departure + arrival → single` 时保留 departure ID 改作 single，并删除 arrival；lodging 普通日期编辑保留各自 check-in/check-out ID。禁止随机删除全部再创建全部。M5 引入 projection-level 用户状态后，若 reconciliation 将删除带非默认状态的数据，默认返回结构化 warning/conflict；只有显式用户确认后才可重置，且具体确认 UX 必须在 M5 前冻结。
+
+M2.5 update/reconciliation 的 position 算法冻结为以下确定序列；“position preservation”统一表示 deterministic compaction 后的 stable relative ordering，不表示保留原 numeric position：
+
+1. **Snapshot**：对每个受影响 Day 取得 mutation 前的 authoritative ordered sequence。
+2. **Remove leaving projections**：移除 reconciliation 后不再属于该 Day 的当前 Event projections。Unrelated legacy items、unrelated Event projections 和仍留在该 Day 的 retained projections 保持原相对顺序；`single↔departure` 的固定 ID remap 仍属于 retained identity，角色名变化本身不改变相对次序。
+3. **Compact survivors**：按上述相对顺序稳定压缩 survivors 为 `0..n-1`。例如 `check_in@0, check_out@1` 中 check-in 离开后，check-out 保留 ID 和相对位置，但 numeric position 确定性变为 0；这不违反 retention。
+4. **Insert incoming/new projections**：retained ID 跨 Day 进入或 new ID/role 一律追加到目标 Day 当前 survivors 尾部，不复用旧 Day numeric position。`single → departure + arrival` 中 retained departure 按其目标 Day 处理，新 arrival 追加 arrival Day；反向 transition 的 retained single 同理。多个 projections 同时进入同一 Day 时形成连续 tail block，并按 semantic role order 排列；当前 lodging 为 `check_in → check_out`，同日 transport 始终是 single。
+5. **Lodging semantic repair**：reconciliation 后同 Day 的 lodging roles 必须满足 `index(check_in) < index(check_out)`。若一个 role 原本留在该 Day、另一个进入，且简单尾部插入会反转顺序，则保留两个 IDs，从 survivors 取出 retained lodging role，并将两条一起作为 `check_in → check_out` 连续 tail block 插入；其余 survivors 相对顺序不变。若两个 roles 原本都在该 Day且此次 membership 都未变化，则保持其相对于 survivors 的原有合法顺序，不要求相邻，numeric positions 可因其他 item 离开而压缩。
+6. **Final normalization**：每个 item 恰有一个 position，最终 positions 严格连续，所有 unaffected/surviving items 的相对顺序保持。只有实际发生 membership/order 变化的 Day 才递增 `order_version`，一次 mutation 对每 Day 至多一次；内容-only update 不增版。
+7. **Conflict**：schedule-changing 08A 请求必须携带 old/new Day union 的 exact expected Day versions；任何 Event/Day version conflict 使 Event、projections、positions 和所有 Day versions 零写入。
+
+### Place provider
+
+- 当前实现：`amap`、`manual`。
+- 未来边界：`google`，M2.5 不发送请求。
+- Provider/ref 用于复用；不得按名称自动合并。
+- Manual Place 使用 Event mutation 中的嵌套 `ManualPlaceDraft`，以客户端稳定 Place UUID 作为幂等身份，固定 `source_provider=manual`、`source_ref=NULL`、`needs_location_review=true`；不提供独立 public manual Place POST。
+- AMap 的稳定客户端输入只有 tagged `ProviderPlaceSelection {provider=amap, source_ref}`。Frontend search/detail 字段只是 display hints，不是 authoritative persistence input；名称、地址、坐标、provider metadata 和 review 状态必须由后端按 ref 重新解析。
+- 精确且有效、经服务器验证的 AMap POI 可以设置 `needs_location_review=false`。
+- 保留并兼容 `amap_poi_id`；不得放入未来 Google reference。
+- 保存并校验 coordinate system；不得静默转换未知体系。
+- AMap 导航只接受 `coordinate_system=gcj02`；`unknown`、未经批准转换的 `wgs84`、缺失/越界坐标或待复核地点均不得生成导航 URL。
+- AMap Web Service Key 仅通过环境变量使用，不进入 API 响应、日志、旅行 JSON 或前端 bundle。
+
+保存 AMap selection 时，后端必须先在任何 SQLite write transaction 之外使用服务器 Key 调用 AMap 官方详情能力，验证 returned ref、必需字段和合法坐标，再生成 `amap/ref/gcj02` normalized candidate；只有完整精确 POI 可为 review=false。网络结束后才开启 SQLite 事务并原子 create/reuse Place、Event、projections、positions 和 Day versions。Timeout、auth/quota、missing/malformed POI、ref mismatch 或非法坐标返回结构化 provider error且全部 DB 零写入；不得在 write lock 内联网或信任客户端伪造字段。
+
+0002 的 legacy backfill 使用冻结的非破坏性策略，并把 provider identity 与 coordinate trust 分开。非重复且非空的 `amap_poi_id` 回填为 authoritative AMap identity；重复非空值按 `created_at`、再按 `id` 选择唯一 authoritative AMap row；其余 duplicate 及所有没有非空 POI ID 的 row 保留全部字段、ID、旧 POI ID 和引用，但使用 manual identity、`source_ref=NULL`。只有 authoritative AMap provider/ref 参与本版本唯一约束。
+
+若 0001 row 在 migration 前具有合法成对坐标且 `needs_location_review=false`，无论它最终是 AMap identity、无 POI 的 manual identity，还是重复组中被降级的 manual identity，均回填 `coordinate_system=gcj02` 并保持 review=false，以保留冻结 M2 已用于 Gaode 导航的行为。Migration 前 review=true、坐标缺失/不成对/非有限/越界的 row 则使用 `coordinate_system=unknown`、review=true，不得因存在 POI ID 被升级为可信坐标。该 legacy compatibility 不适用于新建 `ManualPlaceDraft`；后者仍固定 manual/null ref/review=true。
+
+## 5. Schema 设计边界
+
+M2.5 的当前默认设计是：
+
+- `trip_events` 保存跨 subtype 共用的关系型 canonical 字段。
+- subtype-specific 字段使用带版本的 `details_json`。
+- `trip_events` 必须为不可变的 `create_fingerprint` 与正整数 `create_fingerprint_version` 提供存储位置；普通 Event edit、schedule mutation 和 projection status mutation 均不可修改。
+- Pydantic 使用 strict discriminated unions，拒绝额外字段。
+- 数据库验证 `json_valid`，并保持 details kind 与 Event subtype 一致。
+- 不保存外部 provider 原始 payload。
+- `price_amount` 使用非负十进制且不使用 float；与 currency 必须成对出现。
+- `duration_minutes` 使用正整数。
+- Legacy rows 保持 `event_id=NULL`。
+
+本文件不生成或冻结具体 SQL。精确字段、FK、index、CHECK 与 trigger 必须在 M2.5-03/04 对抗式 schema review 后确定；尚未 review 的约束不得被描述为已实现事实。
+
+Create fingerprint 是 versioned request canonicalization contract，不是 migration version。执行映射固定为：07C/07D 首先交付 `v1`（无 Place或 existing Place only）；11C1 实现但不启用 `v2` ProviderPlaceSelection canonicalizer，11C2 完成服务端信任链与持久化后才允许 v2 production create；11D 交付并启用 `v3` ManualPlaceDraft；M3 为新 UUID 启用含 `day_versions/projection_targets` 的 `v4`。每个新 Event 保存创建当时的版本，永不升级或重算；v2/v3/v4 都不得改变任何历史合法版本的 canonical bytes。
+
+所有 create route 必须先 minimal parse Event UUID；该阶段不执行最新版完整 DTO validation、不调用 provider、不开启 SQLite write transaction。Existing UUID 先查 stored version并使用对应历史 decoder/canonicalizer；不得先用当前最新版 DTO 拒绝旧 body。相同 digest 返回当前 Event，即使已编辑；不同 digest 返回 `idempotency_mismatch`。两者都必须零 provider HTTP、零 DB write。New UUID 才使用当前 create contract完整验证，并仅在该合同需要 ProviderPlaceSelection 时执行事务外 server resolution；Event update 更换 provider Place 是独立 mutation，不与 create replay 混淆。各版本输入与排除字段以 `PRODUCT_SPEC.md` 为唯一稳定来源；任何 canonicalizer 都不能从可编辑的当前 Event state 重建原始 POST。
+
+Migration 采用完整、连续且不可变的前向序列：
+
+- M2.5-03 创建最终 `0002`，仅包含 Place provider metadata、回填、索引和兼容规则。
+- M2.5-04A 创建最终 `0003`，仅包含 canonical `trip_events` 表及其自身约束。
+- M2.5-04B 创建最终 `0004`，仅包含 `itinerary_items.event_id/event_role` links 与经 review 批准的一致性约束。
+
+每个文件都必须在其独立 review 和测试 gate 通过后再由用户提交；一经提交，后续单元不得改写、重新解释或补写该 migration。禁止 provisional migration 和多个 commit 修改同一 migration 文件。后续 schema 变化只能使用新的 migration number。
+
+03、04A、04B 每个 migration 单元都必须验证：fresh database 的顺序执行、从前一个真实已应用版本升级、failure rollback、migration version/name 正确、此前已应用 migration 不会被重新解释或改写，以及 `0001_core_schema.sql` 内容/checksum 不变。
+
+## 6. 微里程碑总览
+
+| 里程碑 | 目标 | 最小执行单元 |
+| --- | --- | --- |
+| M2.5-01 | 合同和计划冻结 | 01 |
+| M2.5-02 | `SELECT *` 兼容清理 | 02 |
+| M2.5-03 | `0002` Place provider schema | 03 |
+| M2.5-04 | `0003` TripEvent table 与 `0004` projection links | 04A、04B |
+| M2.5-05 | Event details models | 05A、05B、05C、05D |
+| M2.5-06 | 纯 projection generation engine | 06 |
+| M2.5-07 | Legacy guard、preview、create service 与安全 route exposure | 07A、07B、07C、07D |
+| M2.5-08 | Event update/delete API | 08A、08B |
+| M2.5-09 | Category wizard skeleton | 09 |
+| M2.5-10 | Manual category forms | 10A—10F |
+| M2.5-11 | AMap/manual Place backend 与 frontend integration | 11A、11B、11C1、11C2、11D—11F |
+| M2.5-12 | Today、manual-first QA 与 configured AMap acceptance | 12A—12F |
+
+最小单元的唯一执行顺序是：`01 → 02 → 03 → 04A → 04B → 05A → 05B → 05C → 05D → 06 → 07A → 07B → 07C → 07D → 08A → 08B → 09 → 10A → 10B → 10C → 10D → 10E → 10F → 11A → 11B → 11C1 → 11C2 → 11D → 11E → 11F → 12A → 12B → 12C → 12D → 12E → 12F`。其中 12F 的外部条件不得反向阻塞 12A—12E；若外部条件最终不可获得，12F 与 M2.5 保持未完成。只有另开 requirements change session、正式修订需求源及受影响计划/决策/测试并通过 review、commit 后，才可按新范围重新判断完成；不得自动跳过或只改 STATUS/ROADMAP。
+
+## 7. M2.5-01—06 详细执行单元
+
+### M2.5-01：合同和计划冻结
+
+- **Unique goal**：只更新本次批准的规划文档，使产品、路线、执行计划、ADR、测试和状态一致。
+- **Prerequisites**：`iteration-1 @ e6d2107`，工作区干净，M0/M1/M2 冻结。
+- **Scope**：`PRODUCT_SPEC`、`ROADMAP`、`PLAN_ITERATION_1`、本计划、`DECISIONS`、`TEST_PLAN`、`STATUS`。
+- **Explicit non-scope**：代码、migration、依赖、数据、M3、Iteration 1.5 实施计划。
+- **Expected files**：仅上述七份 `docs/` 文档。
+- **Database/API compatibility**：无运行时变化；`0001` 和现有 API 不变。
+- **Tests**：文档交叉检查、`git diff --check`、Git 变更范围检查。
+- **Review focus**：manual-first、同日 transport single、admin/transport lookup 延后、M3/M4/M7 边界。
+- **Commit gate**：定向文档 review 无阻断，且 diff 只有允许文档；由用户提交。
+- **Next session only task**：M2.5-02。
+
+### M2.5-02：`SELECT *` 兼容清理
+
+- **Unique goal**：把未来会扩展的 `places` 与 `itinerary_items` 读取改为明确列清单，API exact shape 不变。
+- **Prerequisites**：01 已 review 并提交；冻结 API/模型测试可运行。
+- **Scope**：所有把扩展表行直接传给 `extra=forbid` DTO 的读取路径及精确回归测试。
+- **Explicit non-scope**：不创建 `0002`、不增加字段、不实现 Event、不改响应 DTO。
+- **Expected files**：`backend/app/db/queries.py`、`backend/app/db/itinerary.py` 及相关 backend tests。
+- **Database/API compatibility**：schema 与九个 GET、M2 mutation response 完全不变。
+- **Tests**：定向 query/API exact-shape、M1/M2 回归、完整 verify。
+- **Review focus**：是否遗漏 `SELECT *`；列顺序和别名是否准确；是否发生无关重构。
+- **Commit gate**：所有现有响应逐字段相同，review 无 finding，由用户提交。
+- **Next session only task**：M2.5-03。
+
+### M2.5-03：`0002` Place provider schema
+
+- **Unique goal**：创建完整、最终且提交后不可改写的 `0002`，只为 Place 增加通用 provider metadata、回填规则和 `amap_poi_id` 兼容。
+- **Prerequisites**：02 已提交；Place schema 与 migration failure boundary 已完成对抗式 review。
+- **Scope**：source provider/ref/fetched time、coordinate system、既有数据回填、authoritative AMap provider/ref uniqueness 与一致性约束。非重复且非空的 `amap_poi_id` 正常成为 authoritative AMap identity；重复非空值按 `created_at` 升序、相同时间再按 `id` 字典序选择 canonical row；其余 duplicate 及没有非空 POI ID 的 row 完整保留并使用 manual identity、空 source_ref，不合并、不删除、不重写引用。Provider identity 与 coordinate trust 独立：migration 前 review=false 且坐标成对合法的 legacy row 保持 review=false 并标 `gcj02`，包括无 POI 或被降级 duplicate；migration 前 review=true 或坐标缺失/非法的 row 标 `unknown`、review=true。
+- **Explicit non-scope**：不建立 TripEvent，不增加 Event API，不请求 AMap，不修改 Place 旧响应 shape。
+- **Expected files**：最终 `backend/migrations/0002_place_provider_metadata.sql`、migration/database tests；必要的显式内部 row mapping。
+- **Database/API compatibility**：`0001` 内容/checksum 不变；旧 Place API 字段不变；`0002` 不包含任何 Event schema。
+- **Tests**：fresh database 依次执行 0001→0002、从真实 0001 shape 升级、failure rollback、version/name 记录、历史 0001 不被重新解释或改写；重复 POI fixtures 覆盖 created_at 不同、created_at 相同/id 不同、两行均被 itinerary item 引用、引用不变、只产生一个 authoritative ref、降级行字段完整、unique index 成功和再次打开稳定。坐标 fixtures 至少覆盖：无 POI+合法坐标+review=false 与降级 duplicate+合法坐标+review=false 均成为 manual/null ref/gcj02/review=false 且导航保留；无 POI+合法坐标+review=true 成为 unknown/review=true；有 POI 但非法坐标、以及缺失 coordinate pair 均不可导航。
+- **Review focus**：collision tie-break 是否确定且非破坏；provider identity 与 coordinate trust 是否错误耦合；是否错误按名称去重；`amap_poi_id` 是否仅作为降级行兼容信息；当前 legacy 已复核导航是否保留、未复核导航是否仍安全禁用。
+- **Commit gate**：完整 `0002` 通过 fresh/upgrade/rollback 与 compatibility review；由用户提交后即 immutable，后续不得修改。
+- **Next session only task**：M2.5-04A。
+
+### M2.5-04A：`0003` TripEvent canonical table
+
+- **Unique goal**：创建完整、最终且提交后不可改写的 `0003`，只建立 canonical `trip_events` 表及其自身约束。
+- **Prerequisites**：03 已提交；schema design boundary 已再次 review。
+- **Scope**：共用关系型字段、versioned details JSON、Place/Trip FK、Event version/时间戳约束，以及不可变 `create_fingerprint`/正整数 `create_fingerprint_version` 的最终通用存储位置。Stored version 表示 create canonicalization contract，Event edit/M4 schedule/M5 status 不得更新，Event delete 时随 Event 删除；0003 不为 v1—v4 分别增加 schema 列。
+- **Explicit non-scope**：不链接 itinerary items，不实现 API、projection engine 或 subtype Pydantic models。
+- **Expected files**：最终 `backend/migrations/0003_trip_events.sql`、migration/schema tests。
+- **Database/API compatibility**：现有表和 API 不变；Event 表暂时没有可写产品入口。
+- **Tests**：fresh database 依次执行 0001→0002→0003、从真实已应用 0002 升级、failure rollback、version/name 记录、0001/0002 不被重新解释或改写，以及 JSON validity、FK、Event version、正整数 fingerprint version/digest 存储约束和旧数据读取。
+- **Review focus**：canonical 与 subtype details 边界；nullable 字段是否过度；无 raw provider payload；0003 提交时尚无 Event create API 的中间状态是否可启动；fingerprint 选择 NOT NULL，或暂时 nullable 但由 07C 强制所有新 Event 非空及记录未来约束强化策略，哪种更安全。
+- **Commit gate**：完整 `0003` 通过 fresh/upgrade/rollback 与 schema review，且已为 immutable create fingerprint 提供最终存储位置；由用户提交后即 immutable，07C 不得回头修改本 migration。
+- **Next session only task**：M2.5-04B。
+
+### M2.5-04B：`0004` projection links and constraints
+
+- **Unique goal**：创建完整、最终且提交后不可改写的 `0004`，为 `itinerary_items` 增加 `event_id/event_role` 与必要一致性约束。
+- **Prerequisites**：04A 已提交；Event/Day/role 不变量已确认。
+- **Scope**：nullable legacy links、role uniqueness、Event/Day same-Trip、必要 FK/index，以及经本单元 schema review 批准的 CHECK/trigger 或等价约束。
+- **Explicit non-scope**：不实现业务 API，不回填 legacy item，不创建 projections。
+- **Expected files**：最终 `backend/migrations/0004_projection_links.sql`、migration/database/legacy compatibility tests。
+- **Database/API compatibility**：legacy rows 保持两字段为空；M1/M2 exact shape 与 CRUD 全部不变。
+- **Tests**：fresh database 依次执行 0001→0002→0003→0004、从真实已应用 0003 升级、failure rollback、version/name 记录、0001—0003 不被重新解释或改写，以及约束、legacy CRUD、Pydantic `extra="forbid"` 回归。
+- **Review focus**：单独 event_id/role 是否可能；跨 Trip 链接；cascade/restrict 是否会误删 Place 或 legacy item。
+- **Commit gate**：完整 `0004` 通过 fresh/upgrade/rollback、legacy 与 consistency review；由用户提交后即 immutable，后续不得修改。
+- **Next session only task**：M2.5-05A。
+
+### M2.5-05A：Common Event model
+
+- **Unique goal**：建立 Event 共用 DTO、category/subtype discriminator 和 details schema version。
+- **Prerequisites**：04B 已提交，`0002`—`0004` 均已冻结且不可改写。
+- **Scope**：Event identity、category/subtype/title、地点关系、日期/时间/时区共用类型及严格额外字段策略；create DTO 包含 category/subtype，普通 update DTO 不把它们作为可编辑字段，internal persisted model 能读取只读 fingerprint metadata。
+- **Explicit non-scope**：不加入所有 subtype 详情，不接数据库写入或 API。
+- **Expected files**：`backend/app/models/events.py`、focused model tests。
+- **Database/API compatibility**：不注册新 route；旧模型不变。
+- **Tests**：合法/非法 discriminator、extra fields、日期时间和 timezone 基础边界；update DTO 不接受 category/subtype 变化，普通 edit DTO 不暴露 fingerprint 为可写字段。
+- **Review focus**：DTO 是否泄漏 SQL 形状；canonical 字段和 details 是否重复。
+- **Commit gate**：模型测试与完整 verify 通过，由用户提交。
+- **Next session only task**：M2.5-05B。
+
+### M2.5-05B：Transport 与 lodging details
+
+- **Unique goal**：只完成 flight/train/ferry/lodging 的 manual details union 与校验。
+- **Prerequisites**：05A 已提交。
+- **Scope**：逐字段实现 `PRODUCT_SPEC.md` 唯一字段矩阵中的 flight/train/ferry/lodging requiredness、值语义和交叉字段约束；lodging 必须在后端以当地 wall-clock datetime 验证 checkout 严格晚于 check-in；本计划不另定义字段集合。
+- **Explicit non-scope**：无 lookup 字段来源、provider adapter、activity/dining/other、数据库 API。
+- **Expected files**：Event models 与对应 unit tests。
+- **Database/API compatibility**：无 route/schema 变化；序列化可写入冻结 details boundary。
+- **Tests**：以 PRODUCT_SPEC 字段矩阵为参数源，覆盖各 subtype 最小合法值、全部选填值、extra 字段、金额配对、日期、时区和终点校验；lodging 覆盖同日合法、同日相等/更早拒绝、次日/多日合法和 checkout date 更早拒绝。
+- **Review focus**：是否暗含自动 provider；nullable 字段是否削弱手工完整性。
+- **Commit gate**：全 subtype fixtures 可纯手工构造且 review 通过，由用户提交。
+- **Next session only task**：M2.5-05C。
+
+### M2.5-05C：Activity、dining 与 other details
+
+- **Unique goal**：只完成 activity/dining/other details union 与校验。
+- **Prerequisites**：05B 已提交。
+- **Scope**：逐字段实现 `PRODUCT_SPEC.md` 唯一字段矩阵中的 activity/dining/other requiredness、值语义和交叉字段约束；本计划不另定义字段集合。
+- **Explicit non-scope**：不实现 UI、projection、数据库 API 或每日 notes。
+- **Expected files**：Event models 与对应 unit tests。
+- **Database/API compatibility**：无 route/schema 变化；Event notes 与 DayNote 明确分开。
+- **Tests**：以 PRODUCT_SPEC 字段矩阵为参数源，覆盖每个 subtype 最小合法值、全部选填值、extra 字段、非负十进制金额配对和正整数 duration 边界。
+- **Review focus**：Event notes 是否误扩展为 M8；subtype 间字段是否错误复用。
+- **Commit gate**：模型矩阵全部通过，review 无 finding，由用户提交。
+- **Next session only task**：M2.5-05D。
+
+### M2.5-05D：Time derivation
+
+- **Unique goal**：只实现并冻结从 Event 语义到 projection `time_mode` 的纯推导规则。
+- **Prerequisites**：05C 已提交；PRODUCT_SPEC 推导表有效。
+- **Scope**：transport、lodging、`reservation_status=confirmed`、其他预约状态和有时间/无时间的全部组合。
+- **Explicit non-scope**：不生成 projection、不写数据库、不显示 time mode UI。
+- **Expected files**：小型 Event/time model 模块及 focused unit tests。
+- **Database/API compatibility**：旧 API 仍接受兼容字段；新模型不接受用户 time_mode。
+- **Tests**：推导真值表、confirmed 无时间、duration 无开始时间、非法组合。
+- **Review focus**：是否让客户端控制结果；是否虚构时间；与 PRODUCT_SPEC 是否逐项一致。
+- **Commit gate**：真值表完整且 review 通过，由用户提交。
+- **Next session only task**：M2.5-06。
+
+### M2.5-06：Projection generation engine
+
+- **Unique goal**：把经过验证的 canonical Event draft 纯函数式转换为 deterministic projection plan，不写数据库。
+- **Prerequisites**：05D 已提交；projection 默认语义再次对抗式 review。
+- **Scope**：同日/跨日 transport、lodging pair、activity/dining/other single、角色、当地日期/时间、展示字段、派生 time mode、transport chronology warning、lodging checkout-after-checkin 防御性边界和错误结果。
+- **Explicit non-scope**：不访问 SQLite、不分配 position、不递增版本、不注册 API。
+- **Expected files**：`backend/app/events/projections.py` 或等价小型模块及 exhaustive unit tests。
+- **Database/API compatibility**：纯模型输出；legacy item 与现有 API 完全不变。
+- **Tests**：determinism；同日 transport `single` 的 departure-local `planned_start`、空 `planned_end` 和 origin `place_id`；跨日两端各自 local `planned_start`；lodging role order及同日合法、相等/倒序拒绝、跨日合法；越界/缺 Day；两端 timezone 都存在且 arrival instant 较晚时无 warning、arrival instant 不晚时拒绝；仅缺 origin、仅缺 destination、两端都缺且当地钟面递增时均 warning；任一 timezone 缺失且钟面倒序时 warning；arrival date 较早和非法 timezone 拒绝；不伪造 duration；重复调用无状态。
+- **Review focus**：同日 transport origin/destination 是否由 projection + Event metadata 完整表达；旧 DTO 能否安全解码；是否复制 canonical details；是否出现隐式 Trip 扩展。
+- **Commit gate**：纯预览零 DB 写入得到证明，所有矩阵通过，由用户提交。
+- **Next session only task**：M2.5-07A。
+
+## 8. M2.5-07—09 详细执行单元
+
+### M2.5-07A：Legacy mutation `event_managed` guard
+
+- **Unique goal**：在任何 Event create API 写入 projection 之前，阻止 legacy itinerary PATCH/DELETE 单独修改 Event-backed projection。
+- **Prerequisites**：06 已提交；`0004` 已提供 nullable Event links；结构化 conflict 合同已 review。
+- **Scope**：在数据库 mutation 边界检查 `event_id`；PATCH/DELETE 命中 Event projection 时返回稳定 `event_managed` conflict 与正确入口所需的非敏感 context。测试可用隔离 fixture 直接建立 schema-valid Event/projection，不依赖尚未存在的 create API。
+- **Explicit non-scope**：legacy create 不操作既有 projection，因此不加无意义 guard；不改变 legacy item 成功路径，不自动转发为 Event mutation，不实现 Event preview/create/read。
+- **Expected files**：legacy DB/API narrow guard、errors、API tests。
+- **Database/API compatibility**：`event_id=NULL` 的 legacy PATCH/DELETE exact behavior 与 response shape 不变；Event projection conflict 零写入。
+- **Tests**：legacy item PATCH/DELETE 保持原行为；Event projection PATCH/DELETE 返回 `event_managed` 且零写入；失败不修改 position 或 `order_version`；guard 不依赖前端；非 Event 路径 exact response shape 不变。
+- **Review focus**：guard 是否在第一条 mutation 前执行；是否存在绕过 DB 边界的写路径；错误是否泄漏 Event details。
+- **Commit gate**：M2 PATCH/DELETE 回归及 guard fault tests 全部通过；在此 gate 前明确禁止实现或启用 Event create 写入。
+- **Next session only task**：M2.5-07B。
+
+### M2.5-07B：Event preview API
+
+- **Unique goal**：提供只读 Event draft 验证和 projection preview API。
+- **Prerequisites**：07A 已提交；错误代码和 preview response 完成 review。
+- **Scope**：验证 Event、Trip/Day 范围和 Place 引用，调用纯 projection engine，返回确定预览与 chronology warning。
+- **Explicit non-scope**：不创建 Event、Place 或 projection，不实现 idempotent create。
+- **Expected files**：Event API/model registration、read-only query helper、API tests。
+- **Database/API compatibility**：新增独立 `/api` 路径；旧路由和 response shape 不变；显式只读事务。
+- **Tests**：合法预览、各投影形态、transport chronology warning、lodging同日有效/零时长/倒序/date-earlier、缺Trip/Day/Place、越界日期、重复请求相同结果、零DB写入。
+- **Review focus**：preview 是否误写数据；错误/warning 是否结构化；是否暴露内部 SQL 字段或未批准 details。
+- **Commit gate**：数据库前后逐表一致，API review 通过，由用户提交。
+- **Next session only task**：M2.5-07C。
+
+### M2.5-07C：Event create transaction service with fingerprint v1 replay
+
+- **Unique goal**：实现具备完整 stable-UUID replay 的 Event create transaction domain/service，但不注册或公开可写 route。
+- **Prerequisites**：07B 已提交；07A guard 已在 production mutation boundary 生效；事务写集合和 order-version 规则已 review。
+- **Scope**：稳定客户端 Event UUID；fingerprint v1 deterministic canonicalizer/decoder registry 与 digest；v1 只接受无 Place 或 existing Place references，不接受 provider-backed/manual draft或 placement fields。首次创建写入 immutable v1 fingerprint/version；相同 UUID 时按 stored v1 规范化 incoming request并比较，相同 fingerprint 返回当前 canonical Event、不同 fingerprint 返回 `idempotency_mismatch`；`BEGIN IMMEDIATE`、Event/Place 引用、projection insert、position normalization、每 Day 至多一次版本递增和故障回滚。Canonicalizer 必须固定 key order、decimal/date/time/timezone 和 absent/null 规则，排除服务器生成及派生字段。
+- **Explicit non-scope**：不在应用注册 POST route；不实现 public Event GET、update/delete、AMap/manual Place persistence、任意 position、完整 reorder 或 enhanced Day timeline。07C 不接受 provider/manual Place draft，也不依赖 11C1/11C2/11D helper；后续版本只能新增此前非法的 tagged branch，不能改变 v1 bytes 或修改 0003。
+- **Expected files**：Event DB/domain transaction service、内部 result models、unit/integration tests；应用 route registration 不变。
+- **Database/API compatibility**：当前生产 API 行为完全不变；legacy create 不变；未公开半套 Event create。
+- **Tests**：single/pair v1 create service；无Place/existing Place；provider/manual/placement branches拒绝；lodging合法chronology create和direct invalid payload零写入；create后立即replay；用fixture模拟可编辑canonical字段改变后，延迟原始POST仍replay当前Event、延迟不同原始POST conflict；edit-like state change不改变stored fingerprint；规范化等价payload得到相同digest；v1 bytes/version持久且不可变；同日受影响Day一次版本、跨日两Day、第二projection故障回滚、busy、越界零写入，以及guard已启用的集成证明。
+- **Review focus**：route 是否确实未暴露；是否错误从当前 Event state 重建原始请求或仅按 UUID 接受；canonical serialization 是否跨运行确定；事务边界、position 连续性、外部调用是否误入事务、Event/projection 部分写入和 guard 部署顺序。
+- **Commit gate**：service replay、编辑后延迟重放、不同 payload conflict、fingerprint immutability 与故障注入证明原子性，应用路由表没有 Event POST，guard-before-create 集成测试、M0—M2 回归和完整 verify 通过，由用户提交。
+- **Next session only task**：M2.5-07D。
+
+### M2.5-07D：Canonical Event read 与安全 POST/GET route exposure
+
+- **Unique goal**：在 07C replay protection 已完成后，同时公开 canonical Event GET 和安全 Event POST，形成响应丢失可收敛的完整 route 闭环。
+- **Prerequisites**：07C 已提交。
+- **Scope**：canonical TripEvent resource DTO/version 与 GET query；注册 GET route；注册调用 07C service 的 POST route；POST handler 先 minimal parse Event UUID，再按 existing stored version dispatch，new UUID 才走当前 v1完整校验；相同 POST 重试安全返回、不同 payload conflict；POST response 丢失后按 Event UUID GET reconciliation。
+- **Explicit non-scope**：不实现 update/delete，不实现 enhanced Day timeline、mixed legacy/Event DTO 或 Today 集成。
+- **Expected files**：Event resource queries/API、GET/POST registration、focused API tests。
+- **Database/API compatibility**：旧九个 GET 与 M2 mutation 不增加字段；只有在本单元 gate 内才新增完整 Event GET/POST paths。
+- **Tests**：路由暴露前 service suites 已通过；POST 首次 v1 创建、minimal UUID dispatch、相同 POST 重放、不同 payload conflict、POST response 丢失后 GET 确认、Event read/version、重启持久化；不包含 mixed Day timeline 测试。
+- **Review focus**：公开 route 是否必经 replay-protected service；旧 API shape；是否产生第二个 Event；GET 是否足以收敛未知响应；是否越权实现 12A scope。
+- **Commit gate**：POST response lost 后 GET 能确认 Event，相同 POST 重试安全返回、不同 payload conflict，GET/POST 同时通过 review 和完整 verify 后才由用户提交。
+- **Next session only task**：M2.5-08A。
+
+### M2.5-08A：Event update 与 projection reconciliation
+
+- **Unique goal**：按 expected Event version 原子更新 Event，并按稳定 identity policy 协调旧/新 projections。
+- **Prerequisites**：07D 已提交；projection identity、未来状态保护与 reconciliation 算法已 review。
+- **Scope**：只允许 persisted category/subtype 内部编辑。Transport在同一subtype内因日期变化产生`single ↔ departure + arrival`，按既有稳定ID映射处理；lodging始终保持check-in/check-out IDs；activity/dining/other始终保持single ID。Schedule-changing update接受expected Event version与old/new Day union的exact expected Day versions，并严格执行全局冻结position算法：snapshot；移除 leaving projections；same identity/same Day 按 survivors 保持相对顺序并确定性压缩；retained ID跨Day或new ID/role尾部追加；多role同Day deterministic tail block；lodging inversion例外把两个IDs一起形成`check_in → check_out` tail block。Category/subtype变化返回本单元冻结的结构化immutable error且零写入。
+- **Explicit non-scope**：不实现任何 category/subtype 转换、Event 删除、任意 position、M4 手工跨日 UI，也不以删光重建或隐式 delete+create 作为 reconciliation。
+- **Expected files**：Event update DB/API、reconciliation helpers、fault/concurrency tests。
+- **Database/API compatibility**：legacy update 不变；旧 Event version 返回结构化 conflict；multi-role projections 仍不可单独编辑。
+- **Tests**：category/subtype change均被拒绝且逐表零写入；同subtype普通编辑；lodging direct API invalid chronology及invalid update零写入；同一transport subtype role-set ID mapping；`check_in@0, check_out@1` 中 check-in 离开后 check-out ID保留且压缩为position 0；`unrelated@0, retained@1, leaving@2` 的survivors顺序与连续位置；leaving item位于retained前方时retained numeric position可减少但相对顺序不变；retained ID跨Day尾部追加；new ID/role尾部追加；多个进入roles deterministic block；retained lodging role+entering role发生semantic inversion时两者尾部block repair；多个unrelated survivors相对顺序不变；最终positions连续；每个实际变化Day一次增版、未变化Day不增版；Event/任一Day version conflict逐字段零写入；事务故障；future projection state默认拒绝/显式确认；Event edit不改变fingerprint/version。
+- **Review focus**：immutable error；edit DTO 类型旁路；stable identity/state safety；是否错误保留旧 numeric position；stable relative ordering与deterministic compaction；lodging semantic order；unaffected relative order；exact Day version set与每 Day至多一次增版；canonical details/projection漂移。
+- **Commit gate**：全部 identity/position/role-order/version矩阵、future-state conflict和故障注入通过，由用户提交。
+- **Next session only task**：M2.5-08B。
+
+### M2.5-08B：Event delete 与 position normalization
+
+- **Unique goal**：用户二次确认后原子直接删除 Event 和全部 projections，并连续化受影响 Day。
+- **Prerequisites**：08A 已提交。
+- **Scope**：expected Event version、全部 roles 删除、每 Day 至多一次 order-version、权威结果和不确定响应核对。
+- **Explicit non-scope**：不做软删除、回收站、单 projection 删除或 Place 级联删除。
+- **Expected files**：Event delete DB/API、frontend-neutral response models、integration tests。
+- **Database/API compatibility**：M2 legacy delete 与 404 合同不变；删除 Event 不删除 Place。
+- **Tests**：single/pair 删除、同日 lodging pair、跨日 pair、重复删除、响应丢失、第二 role 故障、Place 保留、每 Day 版本至多一次。
+- **Review focus**：cascade 是否过宽；不确定结果收敛；position/order version 是否正确；是否误引入 soft delete。
+- **Commit gate**：无孤儿/半删且 legacy delete 回归通过，由用户提交。
+- **Next session only task**：M2.5-09。
+
+### M2.5-09：Category wizard skeleton
+
+- **Unique goal**：只建立 category/subtype step navigation 和类型安全 draft state。
+- **Prerequisites**：08B 已提交；Event API 合同稳定。
+- **Scope**：create flow 的 category、subtype、前进/后退、取消、draft 保持、提交前 incompatible subtype change 确认，以及基础移动端容器。类型切换只属于尚未保存的 create draft。
+- **Explicit non-scope**：不实现完整业务字段、不保存 Event、不接 AMap、不替换 Today 现有表单。
+- **Expected files**：`frontend/src/features/event-wizard/` skeleton、types/reducer/components/tests；必要最小入口保持不可提交。
+- **Database/API compatibility**：无 API 或数据库变化；不发送未完成请求。
+- **Tests**：全部 category/subtype、back/cancel、create draft 字段状态、确认/拒绝提交前 subtype change、键盘导航和 touch target 基础；不得把该能力误用于 persisted Event edit。
+- **Review focus**：状态是否用 discriminated union；是否引入通用表单框架；是否误接生产保存路径。
+- **Commit gate**：skeleton 不能产生无效写入，lint/typecheck/test/verify 通过，由用户提交。
+- **Next session only task**：M2.5-10A。
+
+## 9. M2.5-10 Manual category forms
+
+### M2.5-10A：Transport forms
+
+- **Unique goal**：实现 flight/train/ferry 的完整手工字段和客户端校验。
+- **Prerequisites**：09 已提交；05B Event DTO 已冻结。
+- **Scope**：逐字段呈现并校验 PRODUCT_SPEC 唯一字段矩阵中的三种 transport 合同；不在本计划建立第二套字段定义。
+- **Explicit non-scope**：无自动识别、lookup button、provider adapter、AMap selector 或 save integration。
+- **Expected files**：transport form components、draft mapping、frontend tests。
+- **Database/API compatibility**：只产生合法 Event draft，不调用旧 item API。
+- **Tests**：从 PRODUCT_SPEC 矩阵生成三 subtype 最小/完整填写覆盖，并验证错误提示、字段保留、无 provider 文案或网络请求。
+- **Review focus**：manual-first 是否完整；是否暗藏自动入口；跨午夜日期是否明确。
+- **Commit gate**：三类均可纯手工生成合法 draft，前端 verify 通过，由用户提交。
+- **Next session only task**：M2.5-10B。
+
+### M2.5-10B：Lodging form
+
+- **Unique goal**：实现住宿 check-in/check-out 与业务详情手工表单。
+- **Prerequisites**：10A 已提交。
+- **Scope**：逐字段呈现并校验 PRODUCT_SPEC 唯一字段矩阵中的 lodging 合同；不在本计划重复字段集合。
+- **Explicit non-scope**：不接 AMap、不保存、不生成 projections。
+- **Expected files**：lodging form、draft mapping、tests。
+- **Database/API compatibility**：输出 05B 定义的 lodging draft。
+- **Tests**：按 PRODUCT_SPEC 矩阵覆盖最小/完整表单、同日/跨日、无效 chronology、金额配对和字段保持。
+- **Review focus**：check-in/out 是否被误拆成两个 canonical 表单；Event notes 与 DayNote 区分。
+- **Commit gate**：所有边界测试和 verify 通过，由用户提交。
+- **Next session only task**：M2.5-10C。
+
+### M2.5-10C：Activity forms
+
+- **Unique goal**：实现 attraction/check_in_spot/experience 手工表单。
+- **Prerequisites**：10B 已提交。
+- **Scope**：逐字段呈现并校验 PRODUCT_SPEC 唯一字段矩阵中的三种 activity 合同；`date` 始终是必填 Day anchor。
+- **Explicit non-scope**：不接 AMap、不保存、不加入其他 category。
+- **Expected files**：activity forms、mapping、tests。
+- **Database/API compatibility**：输出 05C Event draft；不改变 API。
+- **Tests**：按 PRODUCT_SPEC 矩阵覆盖三 subtype、缺 date、无 arrival time、有 arrival time、三种 reservation status、duration/price 边界。
+- **Review focus**：time derivation 所需语义是否明确；可选字段是否错误变必填。
+- **Commit gate**：模型/表单矩阵一致且 verify 通过，由用户提交。
+- **Next session only task**：M2.5-10D。
+
+### M2.5-10D：Dining forms
+
+- **Unique goal**：实现 breakfast/lunch/dinner/cafe/other_dining 手工表单。
+- **Prerequisites**：10C 已提交。
+- **Scope**：逐字段呈现并校验 PRODUCT_SPEC 唯一字段矩阵中的五种 dining 合同；`date` 始终是必填 Day anchor，`price_amount` 使用该合同定义的预算/预计消费语义。
+- **Explicit non-scope**：不做餐厅推荐、抓取、AMap 或 save integration。
+- **Expected files**：dining forms、mapping、tests。
+- **Database/API compatibility**：输出 05C Event draft。
+- **Tests**：按 PRODUCT_SPEC 矩阵覆盖五 subtype、缺 date、三种 reservation status、推荐菜长文本、金额配对和无 arrival time。
+- **Review focus**：budget/price 语义是否稳定；是否扩大成推荐系统。
+- **Commit gate**：五类手工 draft 全通过，由用户提交。
+- **Next session only task**：M2.5-10E。
+
+### M2.5-10E：Other form
+
+- **Unique goal**：实现最小但完整的 other 手工表单。
+- **Prerequisites**：10D 已提交。
+- **Scope**：逐字段呈现并校验 PRODUCT_SPEC 唯一字段矩阵中的 `other/other` 合同；不接受矩阵外任意字段。
+- **Explicit non-scope**：不作为绕过其他 subtype 校验的任意 JSON 输入。
+- **Expected files**：other form、mapping、tests。
+- **Database/API compatibility**：输出 strict other Event draft。
+- **Tests**：按 PRODUCT_SPEC 矩阵覆盖最小合法、缺 date、全部选填、金额/duration 和额外字段拒绝。
+- **Review focus**：other 是否过宽；是否存在 `any` 或未验证 payload。
+- **Commit gate**：strict TypeScript 和测试通过，由用户提交。
+- **Next session only task**：M2.5-10F。
+
+### M2.5-10F：Projection review 与 save integration
+
+- **Unique goal**：把所有 manual forms 接入 preview/create，并在保存前展示确定 projections。
+- **Prerequisites**：10E 已提交；07D 已安全公开 replay-protected Event POST 与 canonical GET。
+- **Scope**：projection review、受影响日期/角色/地点/尾部追加提示、stable UUID、pending/success/failure、重试与不确定结果核对。
+- **Explicit non-scope**：不接 AMap、不替换 Event update/delete、不实现 M3 position 选择。
+- **Expected files**：wizard review/save components、API client/types、component/integration tests。
+- **Database/API compatibility**：使用 Event API；legacy item API 不变；前端不发送 time_mode。
+- **Tests**：每类 preview/save、pair review、错误保留、重试 UUID、响应丢失、越界阻断、tail-only 文案。
+- **Review focus**：是否未经 review 就写入；错误是否清空表单；是否出现插入位置能力。
+- **Commit gate**：全部 manual category 可端到端创建且 review/verify 通过，由用户提交。
+- **Next session only task**：M2.5-11A。
+
+## 10. M2.5-11 AMap 与 manual Place integration
+
+### M2.5-11A：Config 与 sanitized AMap client
+
+- **Unique goal**：建立环境变量配置和只暴露规范化结果的 AMap Web Service client。
+- **Prerequisites**：10F 已提交；Key/timeout/error/redaction 边界已 review。
+- **Scope**：环境变量读取、固定官方 endpoint、有限 timeout、结构化 provider errors、响应大小和日志脱敏。
+- **Explicit non-scope**：不注册业务搜索 route、不持久化 Place、不实现 Google、admin 或通用 provider registry。
+- **Expected files**：backend config、AMap Place client、focused tests；实施时按规则更新 `.env.example` 的占位变量但不写真实 Key。
+- **Database/API compatibility**：缺 Key 只产生 `provider_unconfigured`，应用启动、legacy CRUD 和 manual Event 不受影响。
+- **Tests**：无 Key、timeout、auth、quota/rate limit、invalid JSON、malformed payload、secret redaction、固定 endpoint。
+- **Review focus**：SSRF、Key 泄漏、无限重试、启动期外部调用和不必要依赖。
+- **Commit gate**：秘密扫描和故障测试通过；如需新增生产依赖必须另获用户明确批准；由用户提交。
+- **Next session only task**：M2.5-11B。
+
+### M2.5-11B：Search/details backend API
+
+- **Unique goal**：提供 AMap 关键词候选搜索与按 reference 解析详情的规范化 API。
+- **Prerequisites**：11A 已提交。
+- **Scope**：输入校验、候选 DTO、详情 DTO、候选上限、结构化错误和 fetched time。
+- **Explicit non-scope**：不创建 Place、不保存原始 payload、不实现 Google 或 transport lookup。
+- **Expected files**：Place provider models/API、AMap adapter mapping、API tests。
+- **Database/API compatibility**：新增独立 `/api` 路径；旧 Place list/detail shape 不变；搜索操作无 DB 写入。
+- **Tests**：正常候选、空结果、重复名称不同 ref、malformed candidate、timeout/429/auth、无 Key、零数据库写入。
+- **Review focus**：provider-specific 字段是否越过规范化边界；错误中是否含 Key；是否把首候选自动选中。
+- **Commit gate**：所有自动测试使用 stubbed HTTP，不依赖真实网络；review/verify 通过，由用户提交。
+- **Next session only task**：M2.5-11C1。
+
+### M2.5-11C1：ProviderPlaceSelection 与 fingerprint v2 contract
+
+- **Unique goal**：只定义 tagged `ProviderPlaceSelection` 领域输入并交付 fingerprint v2 decoder/canonicalizer，不执行网络请求或生产写入。
+- **Prerequisites**：11B 已提交；07C/07D 的 v1 registry 与历史重放合同已冻结。
+- **Scope**：Event 地点槽位新增此前非法的 tagged branch `{provider=amap, source_ref}`；v2 canonicalizer 只把稳定 provider/ref 纳入 fingerprint，拒绝或忽略客户端 name/address/coordinates/review 等 hint 作为权威输入；minimal UUID lookup 与 stored-version dispatch 保持兼容。全部历史合法 v1 canonical bytes 必须逐字节不变。
+- **Explicit non-scope**：不调用 AMap、不解析 authoritative detail、不创建或复用 Place、不接入 SQLite transaction、不公开或启用该 branch 的 production create/update 写路径、不实现 ManualPlaceDraft v3、Google 或独立 Place POST。
+- **Expected files**：ProviderPlaceSelection DTO/domain、fingerprint version registry/v2 canonicalizer、focused compatibility tests。
+- **Database/API compatibility**：旧 v1 POST/GET 行为不变；11C1 提交后，production route 对 ProviderPlaceSelection branch 必须保持 disabled/unreachable，不能只因 DTO 可解码就产生业务写入。
+- **Tests**：历史 v1 fixture canonical bytes 完全不变并可继续 replay；v2 同 provider/ref deterministic；同 Event UUID 不同 ref 得到 mismatch；客户端伪造坐标、地址或 transient hint 不进入 digest；测试证明该 branch 尚不能触发 production write。
+- **Review focus**：是否误改 v1 serialization；provider/ref 是否是 v2 唯一稳定 Place identity；branch 是否被路由或 dependency injection 意外启用。
+- **Commit gate**：v1 byte fixtures、v2 deterministic/mismatch 和 production-unreachable tests 全部通过，完整 verify 通过，由用户提交。
+- **Next session only task**：M2.5-11C2。
+
+### M2.5-11C2：AMap authoritative re-resolution and atomic persistence
+
+- **Unique goal**：只完成 ProviderPlaceSelection 的服务器端权威详情重建、provider/ref Place 复用及 Event mutation 原子持久化，并在全部信任测试通过后启用 v2 branch。
+- **Prerequisites**：11C1 已提交；11A official AMap client、03 provider schema 和 Event transaction contracts 已稳定。
+- **Scope**：客户端持久化输入只消费provider/ref。Create handler先 minimal parse Event UUID。Existing UUID 必须先按 stored version 使用历史 decoder/canonicalizer 比较 fingerprint：相同直接返回当前 Event，不重新联网或改写 Place；不同立即返回 `idempotency_mismatch`，同样零 HTTP、零 DB write。只有 new Event UUID、任何消费该selection的preview，以及新增或改变该selection的独立update，才在打开SQLite write transaction之前使用服务器Key按ref调用AMap官方详情能力，验证returned ref、必需字段和合法坐标，生成仅由server-side resolution得出的normalized `amap/ref/gcj02` candidate；网络调用完全结束后，再在一个SQLite transaction中create/reuse Place、维护`amap_poi_id` compatibility、写Event/projections/positions/Day versions。成功trust tests后才允许production create/update/preview路径消费v2；同provider/ref必须复用，Event失败不得留下Place orphan。
+- **Explicit non-scope**：不信任客户端 name/address/coordinates/provider metadata/review；不在 write lock 内联网；不实现 manual draft、独立 public Place create、按名称合并、Place merge/delete、Google 或 frontend。
+- **Expected files**：authoritative resolution service、provider-backed Place transaction helper、Event mutation integration、API/integration/fault tests。
+- **Database/API compatibility**：既有 Place/legacy API shape 不变；v1 replay bytes 和 stored fingerprints 不变；provider failure 返回脱敏结构化错误，整个 Event mutation 零写入。
+- **Tests**：伪造坐标被忽略/拒绝且不持久化；伪造地址不持久化；changed provider拒绝；existing v2 UUID+same ref直接replay且零HTTP；existing v2 UUID+different ref立即`idempotency_mismatch`且零HTTP/零DB write；existing v2 UUID在AMap offline时重放原请求仍成功；new v2 UUID在AMap offline时返回provider error且零写入；Event update更换ref会执行事务外server-side resolution；Event后续编辑后原create replay仍零HTTP；returned ref mismatch、timeout、auth/quota、missing/malformed/invalid-coordinate response均零DB写入；instrumentation证明网络调用期间没有SQLite write lock；成功POI为amap/ref/gcj02/review=false；同ref复用；Event/projection故障回滚Place；所有v1 fixtures unchanged。
+- **Review focus**：existing UUID fingerprint compare是否严格先于任何provider HTTP；客户端信任旁路、TOCTOU、HTTP/write-lock 顺序、provider/ref race、`amap_poi_id` 一致性、失败 orphan、v2 branch 是否过早启用。
+- **Commit gate**：只有 server re-resolution 可产生 authoritative AMap Place；全部 tampering/failure/lock/replay/rollback tests、legacy 回归和完整 verify 通过后启用 production v2 branch，由用户提交。
+- **Next session only task**：M2.5-11D。
+
+### M2.5-11D：ManualPlaceDraft persistence and replay
+
+- **Unique goal**：实现 PRODUCT_SPEC 冻结的 `ManualPlaceDraft` 模型、stable UUID replay 和 Event preview/create/update 的嵌套原子集成，不实现 frontend。
+- **Prerequisites**：11C2 已提交；v1/v2 historical dispatch 与 Event/Place transaction helper 已稳定。
+- **Scope**：`id/name/place_type/address/latitude/longitude/coordinate_system` validation；existing_place_id、ProviderPlaceSelection 与 ManualPlaceDraft 三个 tagged branch 互斥；固定 manual provider/null ref/review=true；同 UUID/同规范化 payload 复用；不同 payload `idempotency_mismatch`；provider-backed UUID `place_identity_conflict`；Event create/update transaction helper；preview 只验证不写入；新增并启用 fingerprint v3，纳入 manual stable UUID 和规范化用户业务内容，同时保持 v1/v2 decoder、bytes 和 stored fingerprint 不变。
+- **Explicit non-scope**：不注册独立 public `POST /api/places/manual`，不实现 Place library 页面/编辑 API，不实现 frontend、人工已复核状态或按名称合并。
+- **Expected files**：ManualPlaceDraft models、Event/Place transaction helper、Event API integration、unit/API/integration tests。
+- **Database/API compatibility**：Event API 扩展为每个地点槽位接受 existing Place ID、ProviderPlaceSelection 或 ManualPlaceDraft 三选一；legacy Place/itinerary API 不变。
+- **Tests**：新 UUID 创建；同 UUID/同 payload 重放；同 UUID/不同 payload conflict；与 provider-backed UUID conflict；Event 第二 projection 或其他写入失败时 Place 回滚；同名不同 UUID 不合并；unknown coordinate system 保持 review；preview 零写入；无 Key 下 Event + Manual Place 完整 create/update；v3 包含 ManualPlaceDraft stable ID 与规范化业务内容，相同 Event UUID/不同 draft 内容 conflict、规范化等价 draft replay；历史 v1/v2 fixtures 的 bytes、stored version 和 replay 结果不变。
+- **Review focus**：幂等身份是否只用 UUID；v3 是否只新增此前非法 branch而不修改 v1/v2；Event/Place/projection/Day version 是否同事务；是否允许客户端伪造 provider/review；是否意外暴露独立 Place POST。
+- **Commit gate**：全部 replay/conflict/rollback tests 和 no-key backend Event+Place flow 通过，review/verify 后由用户提交。
+- **Next session only task**：M2.5-11E。
+
+### M2.5-11E：Frontend debounced candidate selector
+
+- **Unique goal**：实现可触摸、可取消且避免 stale response 的 AMap 候选选择器。
+- **Prerequisites**：11D 已提交；AMap/manual backend transaction contracts 均稳定。
+- **Scope**：关键词输入、debounce、AbortController 或等价取消、代际校验、loading/error/empty/candidate selection。
+- **Explicit non-scope**：不接所有业务表单、不创建地图、不自动选择第一项、不持久化 Place。
+- **Expected files**：Place search field/API client/types/component tests。
+- **Database/API compatibility**：只调用 search/details；选择前不持久化 Place。
+- **Tests**：debounce、快速改词、旧响应忽略、候选选择、键盘/touch、无 Key/timeout 错误。
+- **Review focus**：竞态、候选可访问性、核心操作是否 hover-only、错误是否丢输入。
+- **Commit gate**：stale response 无法覆盖新选择，前端 verify 通过，由用户提交。
+- **Next session only task**：M2.5-11F。
+
+### M2.5-11F：Place selector/manual fallback form integration
+
+- **Unique goal**：把 AMap selector 与 `ManualPlaceDraft` fallback 接入适用 Event forms，任何 provider 失败或缺 Key 时仍能完整保存。
+- **Prerequisites**：11E 已提交；10F manual Event save、11C2 AMap transaction 和 11D ManualPlace transaction 均稳定。
+- **Scope**：AMap/manual mode 切换、选择确认、existing Place / tagged ProviderPlaceSelection / ManualPlaceDraft 映射、manual review=true、draft 保持、provider failure 回退和保存重试。AMap 保存请求只发送 provider/ref 稳定身份；候选 name/address/coordinates 只供显示，不作为权威写入字段。
+- **Explicit non-scope**：不要求所有 Event 必有 Place、不实现 Google、地图、管理员设置或真实网络验收。
+- **Expected files**：wizard Place integration、API client、component/integration tests。
+- **Database/API compatibility**：manual Event + Manual Place 不依赖 AMap；provider failure 不改变 Event API 的原子/重放合同。
+- **Tests**：stubbed AMap success、候选改选、保存 payload 只含 provider/ref、无 Key `provider_unconfigured`、timeout、manual fallback、切换模式保留确认字段、Event/Place 保存失败重试和 stable UUID reuse。
+- **Review focus**：AMap 是否成为硬 gate；manual review 默认；provider/ref 是否被用户可编辑文本伪造；前端是否先创建 orphan Place。
+- **Commit gate**：无 Key且断开 AMap 后所有 category 仍可携带 Manual Place 完整创建，review/verify 通过，由用户提交。
+- **Next session only task**：M2.5-12A。
+
+## 11. M2.5-12 Today integration、core QA 与 configured live acceptance
+
+### M2.5-12A：Enhanced timeline read
+
+- **Unique goal**：唯一负责提供 Today 所需的 legacy/Event 混合 Day timeline endpoint，不改变冻结的旧 snapshot。
+- **Prerequisites**：11F frontend integration 已提交；07D canonical Event resource 已稳定。不得要求真实 AMap Key、目标 VM 或 live test。
+- **Scope**：权威 Day order；Event discriminator metadata；`category/subtype/event_id/event_role/editable_via`；同日 transport destination/arrival 等渲染所需的最小 Event summary；以及 Today 导航安全判断所需的 provider-aware Place、`needs_location_review`、坐标和 `coordinate_system` metadata。
+- **Explicit non-scope**：不重写旧九个 GET、不实现地图或 M3 reorder。
+- **Expected files**：enhanced timeline query/API/models/tests。
+- **Database/API compatibility**：旧响应 exact shape 不变；新增独立路径或明确版本化 DTO。
+- **Tests**：纯 legacy、纯 Event、混合、同日 transport 完整起终点 summary、同日 lodging pair、跨日 pair、discriminator/edit routing metadata、provider-aware Place/coordinate metadata、排序、无 Event orphan、重启读取。
+- **Review focus**：双读取来源是否产生不一致；是否使用 `SELECT *`；额外查询是否破坏 snapshot。
+- **Commit gate**：旧 API 和新 timeline 测试全部通过，由用户提交。
+- **Next session only task**：M2.5-12B。
+
+### M2.5-12B：Legacy/Event rendering 与 authoritative state refresh
+
+- **Unique goal**：Today 只以 enhanced timeline 作为 mixed-day 权威状态，正确区分并渲染 legacy item 与 Event projections。
+- **Prerequisites**：12A 已提交。
+- **Scope**：角色、category/subtype、时间、起终点摘要、provider-aware Place/coordinate system、现有导航和状态占位；固定时间突出。新版 Today 上的 legacy create/update/delete 成功后，以及 legacy delete 的 uncertain GET reconciliation 完成后，必须重新 GET 当前 Day 的 enhanced authoritative timeline 并整体替换页面状态。新 navigation helper 只为 `needs_location_review=false`、合法坐标且 `coordinate_system=gcj02` 的 AMap 目标生成 URL。
+- **Explicit non-scope**：不接 Event edit/delete，不排序、不绘制地图。
+- **Expected files**：Today types/API decoding/render components/tests。
+- **Database/API compatibility**：旧 M2 mutation response shape 保持不变；不得用其 legacy-only itinerary snapshot 覆盖 mixed timeline，不得临时把 Event projection 降级为 legacy row，也不得依赖页面刷新恢复。
+- **Tests**：mixed timeline、single/departure/arrival/check-in/check-out、next item、fixed time、坏 payload 解码；legacy create 后 Event metadata 仍存在；legacy update/delete 后 Event edit routing 正确；uncertain delete reconciliation 后 enhanced state 正确；旧 mutation response 缺 discriminator 时仍由冻结 legacy DTO 正常解码，但不得被当作 mixed-day 权威状态；navigation helper 接受 gcj02 并拒绝 unknown、wgs84、缺失/越界坐标和 review=true，绝不对 unsupported system 静默添加 `coordinate=gaode`。
+- **Review focus**：投影是否被误当作独立 Event；destination 是否丢失；time_mode 枚举是否出现在 UI；任何 legacy mutation/reconciliation 是否遗漏 enhanced authoritative refetch。
+- **Commit gate**：UI 无 time-mode 文案且现有 Today 回归通过，由用户提交。
+- **Next session only task**：M2.5-12C。
+
+### M2.5-12C：Event edit/delete entry
+
+- **Unique goal**：从任一 Event projection 打开 canonical Event 编辑或完整删除流程。
+- **Prerequisites**：12B 已提交；08A/08B API 稳定。
+- **Scope**：加载 Event；将 persisted category/subtype 以只读形式展示或跳过类型步骤；直接进入对应 subtype form、全部受影响日期 review、expected version、删除整体确认、成功后采用权威 timelines、失败保留状态。
+- **Explicit non-scope**：不允许 projection-level details edit/delete，不实现 M3 reorder。
+- **Expected files**：Today/wizard integration、Event API client、component/integration tests。
+- **Database/API compatibility**：legacy item 继续打开 legacy editor；Event projection 只走 Event API。
+- **Tests**：edit UI 不提供 category/subtype 转换；single/pair edit、同 subtype 日期变化、删除确认、不确定结果核对、version conflict、legacy editor 回归。
+- **Review focus**：入口是否误调 legacy route；跨日响应是否覆盖当前所选日；删除文案是否说明全部投影。
+- **Commit gate**：Event 和 legacy 两套入口不串线，review/verify 通过，由用户提交。
+- **Next session only task**：M2.5-12D。
+
+### M2.5-12D：Mobile layout 与 keyboard
+
+- **Unique goal**：完成 wizard、候选列表和 Event 操作在 360/390/430px 及软键盘下的可操作性。
+- **Prerequisites**：12C 已提交。
+- **Scope**：单列布局、touch target、滚动、底部操作区、长文本、候选列表、pending/error feedback、无横向滚动。
+- **Explicit non-scope**：不做 Iteration 1.5 视觉重设计、不引入设计系统或动画扩张。
+- **Expected files**：现有/新 feature styles、components、layout tests；必要截图仅使用临时目录。
+- **Database/API compatibility**：无后端变化。
+- **Tests**：组件可访问性、360/390/430 headless layout、keyboard viewport、touch、无 hover-only 核心操作。
+- **Review focus**：保存按钮是否被键盘遮挡；错误时字段是否可恢复；是否产生横向滚动。
+- **Commit gate**：三个宽度有实际结果，前端完整 verify 通过，由用户提交。
+- **Next session only task**：M2.5-12E。
+
+### M2.5-12E：Mandatory no-key/manual-first full regression 与 device QA
+
+- **Unique goal**：在不依赖真实 AMap Key 或 live provider 的条件下，完成 manual-first 核心全套回归、真实设备验收和可继续执行的核心报告。
+- **Prerequisites**：12D 已提交；所有前序单元已通过各自 gate。
+- **Scope**：全部 backend/frontend 自动验证、M0—M2 回归、fresh/upgrade migration、manual forms、Manual Place、stubbed AMap、`provider_unconfigured`、Event CRUD、enhanced mixed timeline、Mac Chrome、iPhone/Android、360/390/430、软键盘和后端重启。无 Key 必须正常启动并完成全部 manual-first 流程。
+- **Explicit non-scope**：不执行真实 AMap 网络验收，不把 configured provider 标记完成，不修复范围外需求，不开始 M3 或 Iteration 1.5；发现范围外问题只记录。
+- **Expected files**：仅回归发现的 M2.5 修复、测试、STATUS 和必要发布/QA 记录。
+- **Database/API compatibility**：确认 `0001`、legacy APIs、lockfiles 和生产数据安全；所有测试使用隔离库。
+- **Tests**：定向 suites、完整 `./scripts/verify.sh`、migration matrix、360/390/430、软键盘、真实设备编号步骤、AMap stub/unconfigured、Manual Place replay/rollback、backup compatibility preparation；普通测试不访问真实 AMap。
+- **Review focus**：数据漂移、回归、秘密、真实设备记录、未完成项是否被误报完成。
+- **Commit gate**：所有配置命令退出码为 0，manual/no-key 人工 gate 有实际记录，无 P0/P1 finding；由用户提交。该 gate 允许核心实现继续，但不得单独宣称 configured AMap 或完整计划范围已完成。
+- **Next session only task**：M2.5-12F；若合法 Key/目标 VM 不可用，只能请求用户决定继续等待，或另开独立 requirements change session 正式修订需求源及受影响文档。未经该修订、定向 review 和用户 commit，不能自动跳过、声明 reduced completion 或开始 M3。
+
+### M2.5-12F：Configured AMap live acceptance
+
+- **Unique goal**：在批准的目标 VM 环境验证真实 AMap Web Service 搜索、详情、Event transaction Place 复用和失败降级，并记录可复核结果。
+- **Prerequisites**：11A、11B、11C1、11C2、11D—11F adapter/backend/frontend integration 和 12A—12E manual-first core integration 均已提交；用户提供合法 Web Service Key、目标 VM 网络权限和批准测试关键词。
+- **Scope**：中文关键词、重名 POI、无位置候选、详情解析、provider/ref 复用、Event transaction、配额/错误降级、secret 检查和 manual fallback。
+- **Explicit non-scope**：不把真实 Key 写入仓库、日志或 fixture；不修改系统防火墙、不启用 Funnel；不开始 Google、transport lookup、M3 或 Iteration 1.5。
+- **Expected files**：必要的 QA/STATUS 记录；只有发现本单元范围内 bug 时，才包含直接相关的 AMap backend/frontend 文件与回归测试。
+- **Database/API compatibility**：使用用户批准的隔离 QA 数据库或临时库，不读取 `data/phone-qa.db`，不创建生产 `data/travel.db`。
+- **Tests**：先跑全部离线 adapter/manual tests，再执行编号 live steps；记录时间、环境、关键词类别和 sanitized 结果；确认无 Key 退回 `provider_unconfigured` 且 manual provider 始终可用。
+- **Review focus**：测试是否真的命中官方 AMap；是否泄漏 Key；provider/ref 是否正确复用；失败是否安全回退；是否把 skipped 误记为通过。
+- **Commit gate**：真实测试有可复核记录，任何修复通过定向和完整 verify，无 P0/P1 finding，由用户提交后才可宣称 configured AMap provider 与完整 M2.5 计划范围完成。若前置条件最终不可获得，12F 记为 blocked/not passed，M2.5 保持 open；skipped、deferred 或 unavailable 均不得记作通过。若用户希望缩减范围，必须另开 requirements change session，明确批准并至少审查 `PRODUCT_SPEC.md`、`PLAN_ITERATION_1.md`、本计划、`DECISIONS.md`、`TEST_PLAN.md`、`ROADMAP.md`、`STATUS.md`，按实际影响修订正式需求源与计划，完成定向 review 并由用户 commit 后，才可形成新的 reduced-scope completion 声明。
+- **Next session only task**：12F 通过或正式 requirements change 已提交后，重新读取更新后的 Iteration 1 计划；只能在用户明确指定且 M3 前置条件实际满足后开始 M3。否则继续保持 M2.5 open。
+
+## 12. M2.5 完成门槛
+
+以下条件全部满足才能声明 M2.5 完成：
+
+- 01—12F 每个实际执行单元均有独立 session、review、verify 和用户 commit。若 12F 的外部前置条件最终不可获得，它保持 blocked/not passed，M2.5 不完成。只有用户另行批准 requirements change、正式修订 `PRODUCT_SPEC.md` 与 `PLAN_ITERATION_1.md` 以及其他实际受影响的计划/决策/测试/路线/状态文档，并在定向 review 后由用户 commit，才可按新合同重新判断 reduced-scope completion；只更新 STATUS/ROADMAP 不足以改变本 gate。
+- `0001_core_schema.sql` 内容/checksum 未改变；最终 `0002`、`0003`、`0004` 各自在独立 commit 后保持 immutable，并通过逐级 fresh/upgrade/rollback/version-name 测试。
+- Legacy M2 数据和 API 保持兼容；`event_managed` guard 先于 Event create 上线，Event-backed projection 不能被 legacy mutation 单独修改。
+- 所有 category/subtype 可在无 transport provider 情况下手工完成 CRUD。
+- Projection preview 与实际写入一致；Event mutation 原子且 Day position 连续；M2.5 reconciliation 遵循稳定 ID、survivor relative order、deterministic compaction、incoming/new tail placement 与 lodging semantic order，并且不会静默丢失 projection-level 用户状态。
+- 每个新 Event 都有 immutable create fingerprint/version；v1 existing/no-Place、v2 ProviderPlaceSelection、v3 ManualPlaceDraft 的历史 bytes/replay 均保持，编辑后原始 POST 延迟重放仍收敛，category/subtype 在创建后不可变。
+- AMap authoritative Place 只能由服务器在 SQLite write transaction 外按 ref 重新解析，随后在 Event transaction 内原子 create/reuse；客户端 hint/坐标/review 状态不能取得权威性，provider failure 全部零写入。
+- 12A—12E manual-first core 不依赖真实 AMap Key 或目标 VM；缺 Key时应用正常启动、AMap 返回 `provider_unconfigured`，Manual Place 与 Event CRUD、mixed timeline、编辑/删除、移动端和键盘路径完整可用。
+- Configured AMap 搜索/详情/Event transaction 复用只有在 12F 有真实目标环境结果后才可宣称完成；skipped/deferred/unavailable 不算通过。外部条件缺失不会阻塞 12A—12E，但在当前需求源不变时会阻塞完整 M2.5 和 M3；任何缩减必须先完成正式 requirements-source revision。
+- 新 UI 不展示或要求用户选择 `time_mode`。
+- 360px、390px、430px、软键盘和触摸路径有实际验证。
+- M0—M2 全部回归及仓库完整 verify 通过。
+- STATUS 如实记录未完成项；没有开始 M3、Iteration 1.5 或任何 transport 自动识别。
+
+## 13. 明确延后
+
+- Flight、Train、Ferry provider 选择、adapter、review、lookup API 和前端入口。
+- Google Place 实际实现。
+- Provider/admin settings、认证和安全 credential management；仅属于 Iteration 1.5 contingent candidates，必须先满足 `ROADMAP.md` 与 D-022 的 governance/security gate，本计划不构成实施授权。
+- 任意插入/排序、跨日用户移动、状态、JSON backup、完整地点库、DayNote、alternatives、地图、正式 seed 和发布验收；分别按 `PLAN_ITERATION_1.md` 的 M3—M12 执行。
+- Iteration 1.5 的最终计划；只有 Iteration 1 review 和冻结后再建立。

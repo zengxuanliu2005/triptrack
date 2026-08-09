@@ -10,20 +10,22 @@
 - 地图标记、编号、计划路线与时间线一致。
 - 手机端可操作，保存失败明确可见。
 - 完整 JSON 备份能够在隔离环境恢复。
+- `TripEvent` 与一个或多个按日 projections 始终一致，legacy M2 数据与 API 不回归。
+- AMap Place provider 失败或缺少 Key 时，manual-first Event 与地点流程仍可完整使用。
 
 ## 2. 测试层级
 
 ### 后端单元测试
 
-覆盖排序位置计算、任意插入、删除后重新相邻、跨日期移动、状态枚举校验、1 至 5 分评分、跳过原因、备选池双向转换、导入格式与引用验证、幂等种子导入。对边界、重复请求和事务失败编写明确断言。
+覆盖排序位置计算、任意插入、删除后重新相邻、跨日期移动、TripEvent details 校验、纯 projection generation、时间模式推导、状态枚举校验、1 至 5 分评分、跳过原因、备选池双向转换、导入格式与引用验证、幂等种子导入。对边界、重复请求和事务失败编写明确断言。
 
 ### API 测试
 
-覆盖 `/api` 下的 Day、Place、ItineraryItem CRUD，排序接口、跨日期移动、AlternativeItem、DayNote、JSON 导入导出、错误响应结构、不存在资源、非法输入和重复请求。验证失败请求不留下部分写入。
+覆盖 `/api` 下的 Day、Place、ItineraryItem CRUD，以及新增的 Place provider 和 Event preview/create/read/update/delete；继续覆盖排序接口、跨日期移动、AlternativeItem、DayNote、JSON 导入导出、错误响应结构、不存在资源、非法输入和重复请求。验证失败请求不留下部分写入。
 
 ### 前端单元和组件测试
 
-覆盖时间线渲染、插入按钮、编辑表单、删除确认、状态切换、评分和跳过原因、备选池、每日备注、保存中/成功/失败反馈、无坐标时隐藏导航，以及地图失败时文本仍可用。
+覆盖 legacy/Event 混合时间线、category/subtype wizard、全部 manual forms、projection review、AMap 候选选择和 fallback、插入按钮、编辑表单、删除确认、状态切换、评分和跳过原因、备选池、每日备注、保存中/成功/失败反馈、无坐标时隐藏导航，以及地图失败时文本仍可用。
 
 ### 前后端集成测试
 
@@ -34,7 +36,9 @@
 Iteration 1：
 
 - 标记编号与主行程顺序一致。
-- 简单折线正确连接相邻有坐标地点。
+- 地图数据来自 projection-associated Place 和 canonical Event 的 primary/origin/destination Place relations，不从 `details_json` 猜测。
+- Same-day transport 的 origin 与 destination 都进入 marker、navigation 和 route ordering；cross-day transport 在对应日期使用各自 endpoint。
+- 简单折线只连接相邻且坐标可被当前地图 provider 安全渲染的地点；unsupported coordinate system 不得进入几何数据。
 - 备选点仅显示备选标记，不接入主路线。
 - 无坐标任务不显示标记。
 - 地图加载失败时文本行程和编辑仍可用。
@@ -57,6 +61,9 @@ Iteration 2：
 - 底部导航不遮挡正文、按钮或表单。
 - 长标题、长地址、长备注和长链接摘要。
 - 户外强光下快速扫读下一站、固定交通时间与导航按钮。
+- Category/subtype 多步表单的前进、返回、取消和 subtype 变更确认。
+- AMap 候选列表触摸选择、慢网响应和 manual fallback。
+- Projection review 与保存按钮在软键盘弹出时仍可操作。
 
 ## 4. 核心验收场景
 
@@ -78,7 +85,7 @@ Iteration 2：
 
 ### 场景 B：备选池双向转换
 
-前置条件：同一测试日中“大理古城”为备选项目，“才村”为主行程项目。
+前置条件：同一测试日中“大理古城”为独立 AlternativeItem 或可转换的 legacy item，“才村”为主行程项目；两者都不是 Event-backed projection。
 
 步骤与预期：
 
@@ -121,8 +128,10 @@ Iteration 2：
 
 1. 导出完整 JSON；预期文件可解析，包含版本/格式信息和所有相关实体。
 2. 将 JSON 导入空目标测试数据库；预期格式与引用验证通过。
-3. 核验 Trip、Day、Place、ItineraryItem、AlternativeItem、DayNote 的数量、标识、引用、顺序、状态和内容一致。
-4. 再次导入同一种子数据；预期幂等规则生效，不产生重复。
+3. 核验 Trip、Day、provider-aware Place、TripEvent、ItineraryItem projections、legacy items、AlternativeItem、DayNote 的数量、标识、引用、provider provenance、顺序、状态和内容一致；导出中不得包含 API Key 或 credential。
+4. 再次向同一目标导入相同 backup；预期返回结构化 conflict，且目标数据库逐表逐字段完全不变。相同输入不得被当作幂等成功。
+
+M11 seed 另行验证相同受管种子重复执行的幂等性；该合同与 JSON restore 无关，不能用于放宽上述空目标限制。
 
 清理：删除本场景的两个临时数据库、导出文件及临时上传目录；不得清空或改写生产 `data/travel.db`。
 
@@ -134,7 +143,7 @@ Iteration 2：
 - 连续快速点击保存、重复提交排序请求。
 - 地图接口不可用。
 - 无效 URL、非法评分、空名称、超长文本。
-- 无效 JSON、引用缺失的 JSON、重复数据导入。
+- 无效 JSON、引用缺失的 JSON、向非空目标重复 restore。
 - 浏览器刷新、页面被后台回收、后端进程重启。
 
 断网或服务失败恢复后，应能重试尚未成功保存的编辑。地图接口不可用时，时间线和已保存数据仍须可查看。
@@ -143,6 +152,7 @@ Iteration 2：
 
 - 自动测试使用每次独立创建的临时数据库。
 - 不得读取、清空或改写生产 `data/travel.db`。
+- 普通自动测试和 QA 不得读取、清空或改写 `data/phone-qa.db`；需要人工 QA 时只能使用用户另行批准的隔离数据库。
 - 上传测试使用临时目录，不使用 `data/uploads/` 的生产内容。
 - 测试结束清理临时数据库、上传、备份和导出文件。
 - 备份恢复必须先在测试目录验证，不得直接覆盖生产库。
@@ -173,3 +183,174 @@ Iteration 2：
 | 是否已修复 | 是、否或不适用，并链接 Bug |
 | 复测结果 | 修复后的命令、日期和结果 |
 | 人工验证设备 | 设备、操作系统、浏览器及版本；自动测试写“不适用” |
+
+## 9. M2.5 专项测试
+
+本节增加 M2.5 的必要覆盖，不替代或删除 M0—M2 既有测试。普通自动测试不得访问真实 AMap、`data/travel.db` 或 `data/phone-qa.db`；真实 AMap 只在明确 opt-in 的目标 VM QA 中运行。
+
+### Compatibility
+
+- `backend/migrations/0001_core_schema.sql` 内容和 checksum 不变。
+- 空临时库按 0001→0002→0003→0004 顺序迁移；重复启动不重复应用。
+- 0002、0003、0004 各自从前一个真实已应用版本升级：真实 0001 rows→0002、真实 0002→0003、真实 0003→0004。
+- 0003 首次提交即为 immutable create fingerprint/version 提供最终存储位置；覆盖尚无 Event create API 时的安全启动，以及 schema review 冻结的 nullable/NOT NULL 中间策略。0003 提交后 07C 不得回头补字段。
+- 每个 migration 的中途失败都完整回滚，不留下半套本版本 schema；migration version/name 与文件一致。
+- 任何已提交历史 migration 都保持 immutable，后续启动不会按新内容重新解释已记录版本，也不以修改旧文件补齐 schema。
+- M1 九个 GET 和 M2 mutation 的 exact response shape 不变。
+- Legacy item 的 create/read/update/delete 与重启持久化不变。
+- 新数据库列不会因 `SELECT *` 传入 `extra=forbid` Pydantic 模型而破坏旧读取。
+- Legacy rows 保持 `event_id=NULL`，不发生自动推断或转换。
+
+### Place provider schema
+
+- 非重复且非空 `amap_poi_id` 的既有 Place 回填为 authoritative AMap/ref；没有非空 POI ID 的既有 Place 回填为 manual/null ref。Provider identity 不直接决定 coordinate trust 或 review 状态。
+- 重复非空 `amap_poi_id` 的真实 0001-shape fixtures 覆盖 created_at 不同，以及 created_at 相同、id 不同；按 created_at/id 只选择一个 authoritative AMap row。
+- 重复组中两行均被 itinerary item 引用时，升级后两个 Place、全部原字段、旧 `amap_poi_id` 和引用保持不变；非 canonical 行变为 manual/null ref，旧 POI ID 不再参与 authoritative identity，coordinate trust 继续按其 migration 前 review/coordinates 独立判断。
+- 重复 fixture 升级后 AMap provider/ref unique index 成功建立，再次打开数据库结果稳定；不得按名称合并或删除行。
+- `amap_poi_id` 与 AMap provider reference 保持兼容，不接受 Google reference。
+- Manual Place 默认 `needs_location_review=true`。
+- 精确有效 AMap POI 与不完整候选的 review 状态分别有明确断言。
+- 经纬度必须成对、有限、合法，并与 `coordinate_system` 一致；未知体系不静默转换。
+- Legacy coordinate trust fixtures 必须覆盖：无 `amap_poi_id`+合法成对坐标+review=false → manual/null ref/gcj02/review=false 且导航保留；被降级 duplicate+合法坐标+review=false → manual/null ref/gcj02/review=false 且导航保留；无 POI+合法坐标+review=true → manual/null ref/unknown/review=true 且导航阻断；有 POI 但坐标非法或不完整 → provider identity 可为 AMap，但 coordinate unknown/review=true 且导航阻断；缺失 coordinate pair 不得生成导航。
+- Post-0002 冻结 legacy Today 与 provider-aware navigation helper 都只接受 review=false、合法成对坐标和 `gcj02`；拒绝 unknown、wgs84、缺失/越界坐标和 review=true，且不静默添加 `coordinate=gaode`。测试必须明确证明 provider=manual 不会单独禁用合法 legacy reviewed gcj02，也不会让新 ManualPlaceDraft 越过 review=true。
+- 同一 `(provider, ref)` 的创建或并发请求只复用一个 Place。
+- 同名不同 ref 不合并；切换 provider 不因名称相同产生错误复用。
+- Provider 重新解析不静默覆盖用户已经编辑的本地字段。
+
+### Event models
+
+- `PRODUCT_SPEC.md` 的唯一 category/subtype 字段矩阵是 fixtures、requiredness 和值语义的参数源；本测试计划不维护第二套字段定义。
+- Transport 的 flight/train/ferry、lodging/lodging、全部 activity、全部 dining 和 other/other 都有最小合法手工数据 fixture；每个 subtype 的全部选填字段可规范化往返。
+- Canonical title 按 PRODUCT_SPEC 映射：transport 使用 origin → destination，lodging/activity/dining 的 `name` 规范化为唯一 `title`，other 使用输入 `title`；持久化和往返不得出现可独立漂移的第二份 name/title、price、日期时间、地点或 reservation 事实。
+- 额外字段被拒绝，category/subtype/details kind 不匹配被拒绝。
+- `price_amount` 不使用 float，必须是非负十进制；与 currency 缺一或非法值被拒绝。
+- `duration_minutes` 使用正整数并覆盖 0、负数和非整数边界。
+- `reservation_status` 只接受 `not_required`、`not_reserved`、`confirmed`。
+- 日期、时间、跨午夜和 IANA timezone 的合法与非法组合。
+- Lodging chronology 以当地 wall-clock datetime 在后端验证：同日 checkout 严格更晚可用，相等或更早拒绝；次日/多日可用；checkout date 较早拒绝；direct API 与 update 都不能依赖 frontend 校验。
+- Persisted Event 的 category/subtype 不可变：create DTO 接受冻结枚举，update DTO 不接受类型变化或只接受与 persisted 完全相同的值；普通 edit DTO 不把 fingerprint/version 暴露为可写字段。
+- 后端推导 `time_mode` 的完整真值表：transport/lodging 为 `fixed`；activity/dining 只有 `reservation_status=confirmed` 且有明确时间时为 `fixed`；activity/dining/other 有时间但非硬预约时为 `suggested`；无时间为 `flexible`。Event API 不接受用户提供值。
+
+### Projection engine
+
+- 同日 transport 生成一个 `single`：`planned_start` 是 departure local time，`planned_end=NULL`，`place_id` 在可用时为 origin，title 与 enhanced metadata 合起来完整表达 origin → destination、arrival 和两端 timezone；旧 legacy DTO 可安全解码。
+- 跨日 transport 生成稳定的 `departure`、`arrival` pair，各 projection 的 `planned_start` 只使用所在日期 endpoint 的当地时间，`planned_end` 可以为空。
+- Chronology warning 使用完整矩阵：两端 timezone 都存在且实际 arrival > departure 时无 warning；两端都存在但 arrival <= departure 时拒绝；仅 origin 缺失、仅 destination 缺失、两端均缺失且当地钟面递增时都 warning；任一 timezone 缺失且钟面倒序时也 warning；arrival date 较早和非法 timezone 拒绝；任何路径都不伪造 duration。
+- Lodging 始终生成 `check_in`、`check_out` pair；同日时角色顺序确定。Projection engine 作为防御性边界再次验证 checkout 严格晚于 check-in，拒绝零时长、倒序和 date earlier，不得仅依赖 details DTO 或 frontend。
+- Activity、dining、other 各生成一个 `single`。
+- Event 任一日期缺少 Day 或超出 Trip 时整体拒绝。
+- 相同输入重复 preview 得到字段和顺序完全相同的结果。
+- Pure preview 不写 Event、Place、projection、position 或 `order_version`。
+- Projection 不复制 subtype-specific canonical details。
+
+### Event transaction
+
+- Event 与全部 projections 原子 create/update/delete。
+- Canonical Event GET/DTO/version 与 mixed Day timeline 分别测试；M2.5-07D 不承担 mixed timeline，enhanced Day timeline endpoint 和 discriminator tests 只在 M2.5-12A gate 完成。
+- Legacy PATCH/DELETE 的数据库边界 `event_managed` guard 必须先于任何 Event create 写入能力交付；未满足此 gate 时 Event create tests 不得启用。
+- M2.5-07C 的 create transaction service 覆盖稳定 Event UUID、fingerprint v1 的相同创建重放和不同 payload conflict，但应用路由表中不得出现 Event POST；07D 只有在这些测试已通过后才同时公开 canonical GET 与 replay-protected POST。V1 只接受无 Place 或 existing_place_id，不接受 provider/manual/placement tagged branch。
+- Fingerprint canonicalization 覆盖 deterministic key order、decimal/date/time/timezone canonical forms、absent optional field 与 explicit null 的冻结规则；排除服务器时间戳、mutable Event version、projection ID、derived time mode、server-generated Day version、provider raw payload和响应 metadata。Normalization-equivalent payloads 产生同一 fingerprint/version。
+- Create-contract/fingerprint 版本链分别测试：v1 为 initial existing/no-Place create；v2 为 AMap ProviderPlaceSelection且 digest 只含 stable provider/ref；v3 为 ManualPlaceDraft stable UUID与规范化用户内容；v4 为 M3 new-create 的 day_versions/projection_targets。每次新增版本都保留全部历史合法 canonical byte fixtures、decoder、stored fingerprint/version 和 replay结果，既有 Event永不升级或重算。
+- Existing UUID 请求的 Phase 0 只做 minimal Event UUID envelope parse/lookup，不执行当前完整 DTO validation、provider HTTP 或 SQLite write transaction；读取 stored fingerprint version 后再按历史 decoder canonicalize。Fingerprint match 直接返回当前 Event，mismatch 直接返回 `idempotency_mismatch`；两者都断言零 provider HTTP、零 DB write。New UUID 才走当前完整 DTO，并在需要时先于写事务执行 provider resolution。覆盖 v1/v2/v3 Event 在 M3 后延迟原始 POST 均成功、修改后的历史 payload mismatch，以及 new UUID 缺 v4 day_versions/targets 拒绝；不得先以 v4 required fields 拒绝 old UUID。
+- Event create→立即 replay 成功；create→edit→延迟原始 POST 仍返回当前 canonical Event并标记 replay/reconciled，且零 provider HTTP；create→edit→延迟不同原始 POST 返回 `idempotency_mismatch`，且零 provider HTTP、零 DB write。Edit 前后 stored fingerprint/version逐字段不变，不得用当前 Event state重建原始请求或只按 UUID接受。
+- 07D 覆盖 POST response lost 后按 Event UUID GET 确认、相同 POST 安全重试和不同 payload conflict；不得存在 route 已公开但重放/GET 尚未交付的 commit。
+- 第二个 projection 写入失败时 Event、首个 projection、position 和 Day version 全部回滚。
+- `ManualPlaceDraft` 覆盖 `place_type` 到既有 `Place.type` 合同的映射、新 UUID 创建、同 UUID/同规范化 payload 复用、同 UUID/不同 payload `idempotency_mismatch`、provider-backed UUID `place_identity_conflict`、同名不同 UUID 不合并，以及 existing_place_id/ProviderPlaceSelection/ManualPlaceDraft 三个 tagged branch 互斥。
+- Event create/update 失败时新 Manual Place 回滚；相同 Event UUID/body 重放不复制 Place。Preview 验证 draft 但不写 Place；无 Key 时 Event + Manual Place create/update 完整通过。
+- Fingerprint v3 包含 ManualPlaceDraft stable ID 与规范化业务内容：相同 Event UUID/不同 ManualPlaceDraft content 冲突，规范化等价 draft replay；11D 接入后不得改变 v1/v2 bytes 或 stored fingerprints，也不得修改 0003。
+- Role 不变保留原 projection ID；`single → departure + arrival` 复用 single ID 作为 departure 并只新建 arrival；`departure + arrival → single` 复用 departure ID 并删除 arrival；lodging 普通日期编辑保留 check-in/check-out 各自 ID。
+- Role-set transition 不得采用删光后随机重建；未来存在非默认 projection-level 用户状态时，删除相关 projection 默认 conflict，只有显式确认才可重置，且不得静默丢失。
+- Reconciliation position 覆盖 stable relative ordering after deterministic compaction，而非原 numeric position：先按权威序列移除 leaving projections，再保持所有 survivors 的相对顺序压缩为 `0..n-1`；`single↔departure` retained-ID remap在 Day 不变时遵守同一相对保序，Day 改变时尾部追加；new ID/role 尾部追加；多个 roles 进入同 Day时形成 deterministic semantic tail block。
+- 必测压缩 fixtures：`check_in@0, check_out@1` 且 check-in离开后，check-out ID保留并变为position 0；`unrelated@0, retained@1, leaving@2`保留 survivors相对顺序并连续化；leaving item在retained之前时允许retained numeric position减小；多个unrelated survivors的相对顺序不变；所有最终positions严格连续。
+- Lodging position 覆盖：两 roles 一起进入同 Day时按 `check_in→check_out` 连续尾部 block；一个 role保留、另一个进入且简单尾部插入会反转时，保留两 IDs、取出 retained role并把两者一起移为尾部 block；两者原已在同 Day且 membership未变时经稳定压缩保留合法、不必相邻的相对顺序。每个实际变化 Day只增版一次，未变化 Day不增版；Event或任一 expected Day version conflict时全部表零写入。
+- Category change、同 category 内任意 subtype change 均返回冻结的 immutable error 且 Event、fingerprint、projections、positions 和 Day versions 零变化；同 subtype 普通编辑继续成功。08A role reconciliation 只覆盖同一 transport subtype 的 single↔pair、lodging 固定 pair 和 activity/dining/other 固定 single。
+- Delete 不删除 Place，也不留下 orphan projection。
+- 受影响 Day 的 positions 始终连续且确定。
+- 同一 mutation 对每个受影响 Day 的 `order_version` 至多递增一次；纯内容更新不冒充排序版本。
+- 旧 Event version 和 SQLite busy 返回结构化、可重试语义正确的错误。
+- Legacy item mutation 路由对 Event-backed projection 返回 `event_managed` 且零写入；legacy item 成功路径不变。
+- Event projection 的 legacy PATCH/DELETE conflict 不改变 position 或 `order_version`，且 guard 不依赖前端。
+
+### AMap Place provider
+
+- 未配置 Key 时返回 `provider_unconfigured`，应用启动、legacy CRUD 和 manual Event 可用。
+- Timeout、认证错误、quota/rate limit、5xx、invalid JSON 和 malformed candidate 都映射为脱敏结构化错误。
+- 日志、响应、OpenAPI 示例、前端 bundle 和旅行 JSON 不包含 Key。
+- 快速关键词变化时旧响应不能覆盖新结果；取消请求不显示虚假失败。
+- 用户明确选择 candidate 后才解析详情，不自动采用第一项。
+- Provider/ref 命中时复用 Place；同名不同 ref 保持独立。
+- AMap 失败、无结果或无 Key 时可切换 manual，并保留尚未保存的 Event draft。
+- 持久化 `ProviderPlaceSelection` 的可信客户端字段只有 `provider=amap` 与 `source_ref`。伪造 client coordinates 被拒绝或忽略且不持久化，伪造 address/review/provider metadata不能取得权威性；changed provider拒绝。Existing v2 UUID 的 changed source_ref 必须先由历史 v2 fingerprint 判定 mismatch，且零 HTTP、零 DB write；只有 new UUID create、preview 或独立 Event update 中的新 ref 才进入服务器解析。
+- Backend 必须在 SQLite write transaction 之外使用 server-held Key重新解析 ref，并验证 returned ref、必需字段和合法坐标。Ref mismatch、timeout、auth/quota、missing/malformed/invalid-coordinate response均返回结构化 provider error且 Event/Place/projection/position/Day version零写入；instrumentation必须证明 HTTP期间没有 SQLite write lock。
+- 只有成功 server-side verified POI 可规范化为 amap/ref/gcj02/review=false；随后才在 Event transaction中创建/复用 provider-backed Place。Event失败不得留下无意 orphan，同 ref重放只复用一个 Place。覆盖 existing v2 UUID + same ref 直接 replay 且零 HTTP、AMap offline 时仍成功；existing v2 UUID + different ref 立即 409 且零 HTTP/DB write；new v2 UUID + AMap offline 返回 provider error且零写入；Event update更换ref会在write transaction外执行server-side resolution；服务器后来返回的name/address/coordinates变化不改变原始v2 fingerprint。
+- 真实 AMap 测试必须 opt-in，在 12A—12E manual-first core 完成后由独立 12F 在目标 VM 使用批准 Key 和代表性中文/重名 POI，记录 sanitized 实际结果；不得成为普通 CI 或 12A—12E 的网络依赖。
+- 12F skipped、deferred 或 unavailable 均不算通过。若合法 Key/目标 VM 最终不可获得，默认把 12F 标记 `BLOCKED / NOT PASSED`、保持 M2.5 未完成并阻止 M3。任何缩减完成声明必须先经过用户明确批准的独立 requirements change session，按实际影响修改正式 requirements source、Iteration/M2.5 plans、ADR、测试、路线图和状态；PRODUCT_SPEC 与 PLAN_ITERATION_1 必须实质重定义 acceptance/completion scope，通过定向 review并由用户提交后才可按新合同验收。只更新 STATUS/ROADMAP 的测试必须失败。
+
+### Frontend
+
+- Category/subtype 步骤覆盖全部冻结枚举。
+- Create draft 在首次保存前改变 subtype 会提示可能丢失的不兼容字段，确认与取消路径都经过测试；编辑 persisted Event 时 category/subtype 只读或跳过类型步骤，不提供最终会被 API 拒绝的转换入口。
+- Flight、train、ferry、lodging、全部 activity/dining 和 other 均能仅用手工表单完成。
+- 每个适用地点槽位支持 existing Place、ProviderPlaceSelection 或 ManualPlaceDraft 三选一；AMap选择保存 payload只提交provider/ref而不提交权威坐标/地址/review，无 Key时携带Manual Place的全部category仍能完成preview/create/update/delete。
+- Projection review 精确显示受影响日期、角色、地点和尾部追加语义。
+- 新 UI 不出现 `time_mode`、`fixed`、`suggested`、`flexible` 或“时间模式”。
+- 保存失败保留全部 draft；重试复用 UUID；不确定 mutation 通过权威读取收敛。
+- Today 同时正确渲染 legacy item 与 Event projection，编辑/删除进入各自正确 API。
+- Today 启用 enhanced timeline 后，legacy create/update/delete 成功及 uncertain delete GET reconciliation 完成时，必须重新 GET 当前 Day 的 enhanced authoritative timeline 并替换页面状态。
+- Legacy create 后 Event metadata 保留；legacy update/delete 后 Event edit routing 正确；uncertain delete reconciliation 后 enhanced state 正确；旧 mutation response 缺 discriminator 时仍由冻结 legacy DTO 正常解码，但不得覆盖或降级 mixed timeline。
+- Event 整体删除有明确确认；不能只删除一个 role。
+- Provider-aware navigation 只对 review=false、合法 gcj02 Place 可用；unknown、wgs84、缺失/越界坐标和 review=true 均有明确禁用原因。
+- 360px、390px、430px 无横向滚动；软键盘不遮挡关键输入和保存操作。
+- 核心操作适合触摸且不依赖 hover。
+
+### M2.5 review 和发布 gate
+
+- 每个 `PLAN_M2_5.md` 最小单元先运行定向测试，再执行 review 修复和完整 `./scripts/verify.sh`。
+- 每个最小单元的验证结果、review finding、修复和人工步骤按本文件记录格式写入 STATUS。
+- M2.5 完成前必须重新运行全部 M0—M2 回归，不得通过删除测试或降低断言通过。
+- M2.5-12E 的强制 core gate 包含 Mac Chrome、真实 iPhone/Android、360/390/430、无 Key `provider_unconfigured`、完整 manual Event/Place、mixed timeline、后端重启和移动端键盘结果，不依赖真实 AMap 或目标 VM live test。
+- M2.5-12F 单独验证 configured AMap 和目标 VM；当前 requirements source 下只有 12F 通过才能宣称 M2.5 完成并满足 M3 prerequisite。若 12F 外部条件不可用，12A—12E 结果仍有效但整体 gate 保持 open；只有已 review、已由用户提交的正式 requirements-source revision 才能改变该结论，Codex 不得自动缩减范围。
+
+### M3 multi-role insertion contract
+
+- M2.5 仍只 tail append；这些测试只属于 M3，不得提前实现。
+- New Event UUID 使用 create-contract/fingerprint v4，缺 `day_versions` 或 `projection_targets` 均拒绝；targets 是 normalized create payload的一部分，相同 targets replay、不同 targets mismatch。
+- Existing UUID 必须在当前 v4 DTO validation前 minimal parse/lookup，并按 stored v1/v2/v3/v4 decoder重放。分别覆盖 M2.5 v1/v2/v3原始请求在M3后延迟重放成功、修改后的历史 payload mismatch、stored fingerprint/version不变和历史 canonical byte fixtures不变。
+- Cross-day transport 的 departure/arrival 在两个 Day 可使用不同目标位置；cross-day lodging 同样覆盖两个 Day。
+- Same-day lodging 的 check_in/check_out 都有 target，且 check_in 必须排在 check_out 前。
+- `projection_targets` 必须恰好覆盖服务端重新计算的全部 roles；缺失、额外、重复或错误 Day 均返回结构化 conflict 且零写入。
+- `day_versions` 对每个受影响 Day 只提交一次；任一 Day version conflict 时 Event、全部 projections、positions 和所有 Day versions 完全不变。
+- Full-sequence reorder 中同一 Day、同一 lodging Event 的 check-in index 必须小于 check-out index；中间允许 unrelated item。合法顺序接受，反转返回 `semantic_order_conflict` 且 positions/order_version零变化；不得自动交换，member set与版本验证仍执行既有 conflict priority。
+
+### M4 Event schedule mutation concurrency contract
+
+- M4 后 generic Event update 只接受不会改变 projection Day mapping/role set 的字段。Direct PATCH把 activity date从 Day1改为Day2必须返回 `event_schedule_mutation_required`，即使 Event version当前也逐表零写入；同类 bypass覆盖 lodging/transport role-set变化。
+- Event schedule mutation携带 `expected_event_version`、old/new union每个 affected Day恰好一份 `expected_day_versions`、updated schedule字段和服务端要求的 `projection_targets`；source==target时该 Day只提交一份。服务端计算 old/new plans并在单事务验证 Event version、current membership、exact Day set、同 Trip、roles、positions与日期语义。
+- M4 只继承 M2.5 stable identity/role/state mapping，不继承 M2.5 tail placement。验证后的 `projection_targets` 是 resulting positions 的唯一事实源：activity移入非空target Day的中部必须落在准确请求position；retained projection ID保持但position按target变化；same-day transport simple move同样支持准确中部target；lodging和其他multi-role schedule edit的每个resulting role都有明确target。若 UI 选择尾部，也必须提交显式tail target，M2.5 tail rule不得覆盖它。
+- 分别覆盖 Event version stale、source Day stale、target Day stale、另一 tab只重排任一 affected Day、stale numeric target position、source==target、缺失/额外 Day version或target和事务故障；任一失败返回结构化409且 Event、fingerprint、projections、positions和全部Day versions逐字段不变。
+- Simple move eligibility只含 activity、dining、other和same-day transport。前三类把canonical date设为target Day并保持其他字段；same-day flight/train/ferry把departure_date与arrival_date同时设为target Day，local times/timezones/places保持且role仍single。只改一个transport date拒绝；same-day→cross-day必须走完整schedule edit；cross-day transport、lodging和任何multi-role projection不得使用single move。
+- 成功时 canonical Event schedule/version、stable projection identity及affected Day positions原子更新；每个实际变化Day只递增一次order_version，immutable create fingerprint/version不变。Multi-role projection的单独move仍返回`event_managed`。
+
+### M9 alternatives boundary
+
+- Legacy item 可以与 AlternativeItem 双向转换，独立 alternative draft 可以 CRUD。
+- Event-backed single 和 multi-role projection 都返回 `event_alternative_unsupported`；Event、全部 projections、positions、Day versions 和 alternatives 逐字段不变。
+- Alternative persistence 和 JSON backup 不包含 Event details 副本，禁止通过复制 `details_json` 绕过 guard。
+
+### M10 AMap coordinate geometry boundary
+
+- Logical map-node derivation先区分 legacy 与 Event-backed occurrence：legacy只用 projection Place；Event transport只用canonical origin/destination semantic endpoints，activity/dining/other只用primary Place，lodging用primary Place加当天role。Compatibility projection relation不得重复产生同一Event endpoint。
+- Same-day transport origin和destination各恰好一次，禁止`origin→origin→destination`；activity projection+primary Place不重复；marker numbering稳定。Occurrence identity包含Day、itinerary/Event与semantic role，不按全局Place ID去重，因此两个独立Event形成的`A→B→A`保留两个A stops；legacy行为不变。
+- 合法 `gcj02` 可以进入 AMap marker、polyline、route-ordering geometry 和 camera bounds；unknown、wgs84、缺失 coordinate_system、非有限/越界/不成对坐标全部排除，且不得静默转换或只因 review=false 绕过体系检查。
+- Unsupported Place 的文本 itinerary、Event/Place 查看编辑继续可用，并显示坐标不能用于当前地图的状态；不生成 marker 或折线端点。
+- Same-day transport origin/destination 分别过滤；destination unsupported 时只渲染 supported origin、route geometry 标为 incomplete，不构造假完整线路。Cross-day transport endpoint 使用同一规则。
+- Unsupported coordinate filtering必须发生在canonical logical-node derivation之后，既不能让compatibility duplicate复活，也不能因过滤一个endpoint而全局折叠另一个真实重复stop。
+- 地图过滤和脚本失败都不得影响文本 CRUD；自动测试使用 mock，不调用真实 AMap。
+
+### Backup format evolution gate
+
+- JSON restore 第一次只对空目标成功；第二次对同一非空目标返回结构化 conflict，且数据库完全不变。
+- M11 seed 的重复执行幂等性单独测试，不与 restore 重试语义混用。
+- M7 必须增加推荐上下车点和结构化攻略/参考链接，因此必须在同一 milestone 升版 backup format、同步 export/import、逐字段 round-trip，并覆盖旧 backup compatibility 或结构化版本拒绝；不得再以“只操作已有字段”为由跳过 evolution gate。
+- M8/M9 及以后任何新增持久字段或实体都执行相同 evolution gate；禁止出现 export 成功但 restore 丢字段。
+- Iteration 1 与 M2.5 的删除为二次确认后的直接删除；Event 删除全部 projections，legacy item 保持原语义，测试不得假设 recycle bin 或 soft-delete recovery 存在。
