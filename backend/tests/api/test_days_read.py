@@ -26,6 +26,42 @@ ITEM_SECOND_ID = "40000000-0000-4000-8000-000000000002"
 ITEM_TASK_ID = "40000000-0000-4000-8000-000000000003"
 ITEM_DAY_TWO_ID = "40000000-0000-4000-8000-000000000004"
 MISSING_ID = "90000000-0000-4000-8000-000000000001"
+PLACE_RESPONSE_FIELDS = {
+    "id",
+    "name",
+    "type",
+    "address",
+    "longitude",
+    "latitude",
+    "amap_poi_id",
+    "navigation_note",
+    "description",
+    "needs_location_review",
+    "created_at",
+    "updated_at",
+}
+ITINERARY_ITEM_RESPONSE_FIELDS = {
+    "id",
+    "day_id",
+    "place_id",
+    "title",
+    "item_type",
+    "position",
+    "planned_start",
+    "planned_end",
+    "duration_minutes",
+    "time_mode",
+    "priority",
+    "status",
+    "description",
+    "user_note",
+    "rating",
+    "skip_reason",
+    "actual_duration_minutes",
+    "created_at",
+    "updated_at",
+    "place",
+}
 
 
 class _ExecuteHookConnection:
@@ -327,6 +363,7 @@ def test_day_itinerary_is_sorted_and_includes_optional_places(
 
     assert response.status_code == 200
     payload = response.json()
+    assert set(payload) == {"day", "order_version", "items"}
     assert payload["order_version"] == 7
     assert payload["day"]["id"] == DAY_ONE_ID
     assert [item["id"] for item in payload["items"]] == [
@@ -335,6 +372,10 @@ def test_day_itinerary_is_sorted_and_includes_optional_places(
         ITEM_TASK_ID,
     ]
     assert [item["position"] for item in payload["items"]] == [0, 1, 2]
+    assert all(
+        set(item) == ITINERARY_ITEM_RESPONSE_FIELDS
+        for item in payload["items"]
+    )
     assert payload["items"][0]["place"]["id"] == PLACE_ALPHA_ID
     assert payload["items"][2]["place_id"] is None
     assert payload["items"][2]["place"] is None
@@ -459,20 +500,7 @@ def test_places_list_and_detail_use_stable_public_fields(
     ]
     assert detail.json()["id"] == PLACE_ALPHA_ID
     assert detail.json()["needs_location_review"] is False
-    assert set(detail.json()) == {
-        "id",
-        "name",
-        "type",
-        "address",
-        "longitude",
-        "latitude",
-        "amap_poi_id",
-        "navigation_note",
-        "description",
-        "needs_location_review",
-        "created_at",
-        "updated_at",
-    }
+    assert set(detail.json()) == PLACE_RESPONSE_FIELDS
     assert "_sa_instance_state" not in detail.text
     assert "rowid" not in detail.text
 
@@ -489,6 +517,85 @@ def test_itinerary_item_detail_includes_its_place(
     assert response.json()["status"] == "completed"
     assert response.json()["rating"] == 5
     assert response.json()["place"]["id"] == PLACE_ALPHA_ID
+    assert set(response.json()) == ITINERARY_ITEM_RESPONSE_FIELDS
+    assert set(response.json()["place"]) == PLACE_RESPONSE_FIELDS
+
+
+def test_future_place_and_item_columns_do_not_change_legacy_read_shapes(
+    api_client: TestClient,
+    sample_database: Path,
+) -> None:
+    places_path = "/api/places"
+    place_path = f"/api/places/{PLACE_ALPHA_ID}"
+    itinerary_path = f"/api/days/{DAY_ONE_ID}/itinerary"
+    item_path = f"/api/itinerary-items/{ITEM_FIRST_ID}"
+
+    before_places = api_client.get(places_path)
+    before_place = api_client.get(place_path)
+    before_itinerary = api_client.get(itinerary_path)
+    before_item = api_client.get(item_path)
+    assert {
+        before_places.status_code,
+        before_place.status_code,
+        before_itinerary.status_code,
+        before_item.status_code,
+    } == {200}
+
+    with existing_database_connection(sample_database) as connection:
+        connection.execute(
+            """
+            ALTER TABLE places
+            ADD COLUMN future_provider_test_column TEXT
+            """
+        )
+        connection.execute(
+            """
+            ALTER TABLE itinerary_items
+            ADD COLUMN future_event_test_column TEXT
+            """
+        )
+        connection.execute(
+            """
+            UPDATE places
+            SET future_provider_test_column = 'future-provider-value'
+            """
+        )
+        connection.execute(
+            """
+            UPDATE itinerary_items
+            SET future_event_test_column = 'future-event-value'
+            """
+        )
+
+    after_places = api_client.get(places_path)
+    after_place = api_client.get(place_path)
+    after_itinerary = api_client.get(itinerary_path)
+    after_item = api_client.get(item_path)
+    assert {
+        after_places.status_code,
+        after_place.status_code,
+        after_itinerary.status_code,
+        after_item.status_code,
+    } == {200}
+
+    assert after_places.json() == before_places.json()
+    assert after_place.json() == before_place.json()
+    assert after_itinerary.json() == before_itinerary.json()
+    assert after_item.json() == before_item.json()
+
+    assert all(
+        set(place) == PLACE_RESPONSE_FIELDS
+        for place in after_places.json()
+    )
+    assert set(after_place.json()) == PLACE_RESPONSE_FIELDS
+    itinerary = after_itinerary.json()
+    assert [item["position"] for item in itinerary["items"]] == [0, 1, 2]
+    assert all(
+        set(item) == ITINERARY_ITEM_RESPONSE_FIELDS
+        for item in itinerary["items"]
+    )
+    assert set(after_item.json()) == ITINERARY_ITEM_RESPONSE_FIELDS
+    assert set(after_item.json()["place"]) == PLACE_RESPONSE_FIELDS
 
 
 @pytest.mark.parametrize(

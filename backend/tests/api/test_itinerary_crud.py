@@ -255,6 +255,86 @@ def test_create_allows_a_task_without_a_place(
     assert response.json()["item"]["item_type"] == "task"
 
 
+def test_mutation_snapshots_ignore_future_place_and_item_columns(
+    api_client: TestClient,
+    sample_database: Path,
+) -> None:
+    legacy_itinerary = api_client.get(f"/api/days/{DAY_ID}/itinerary")
+    assert legacy_itinerary.status_code == 200
+    legacy_item_fields = set(legacy_itinerary.json()["items"][0])
+    legacy_place_fields = set(legacy_itinerary.json()["items"][0]["place"])
+
+    with existing_database_connection(sample_database) as connection:
+        connection.execute(
+            """
+            ALTER TABLE places
+            ADD COLUMN future_provider_test_column TEXT
+            """
+        )
+        connection.execute(
+            """
+            ALTER TABLE itinerary_items
+            ADD COLUMN future_event_test_column TEXT
+            """
+        )
+        connection.execute(
+            """
+            UPDATE places
+            SET future_provider_test_column = 'future-provider-value'
+            """
+        )
+        connection.execute(
+            """
+            UPDATE itinerary_items
+            SET future_event_test_column = 'future-event-value'
+            """
+        )
+
+    created = api_client.post(
+        f"/api/days/{DAY_ID}/itinerary-items",
+        json=_create_payload(),
+    )
+    updated = api_client.patch(
+        f"/api/days/{DAY_ID}/itinerary-items/{NEW_ITEM_ID}",
+        json={"title": "Updated future-compatible item"},
+    )
+    deleted = api_client.delete(
+        f"/api/days/{DAY_ID}/itinerary-items/{NEW_ITEM_ID}"
+    )
+
+    assert created.status_code == 201
+    assert updated.status_code == deleted.status_code == 200
+    assert created.json()["itinerary"]["order_version"] == 5
+    assert updated.json()["itinerary"]["order_version"] == 5
+    assert deleted.json()["itinerary"]["order_version"] == 6
+
+    for response in (created, updated, deleted):
+        payload = response.json()
+        assert set(payload) == {"item", "itinerary"}
+        assert set(payload["itinerary"]) == {"day", "order_version", "items"}
+        assert all(
+            set(item) == legacy_item_fields
+            for item in payload["itinerary"]["items"]
+        )
+        assert all(
+            item["place"] is None
+            or set(item["place"]) == legacy_place_fields
+            for item in payload["itinerary"]["items"]
+        )
+
+    assert set(created.json()["item"]) == legacy_item_fields
+    assert set(updated.json()["item"]) == legacy_item_fields
+    assert deleted.json()["item"] is None
+    assert [
+        (item["id"], item["position"])
+        for item in deleted.json()["itinerary"]["items"]
+    ] == [
+        (FIRST_ITEM_ID, 0),
+        (MIDDLE_ITEM_ID, 1),
+        (LAST_ITEM_ID, 2),
+    ]
+
+
 def test_identical_create_replay_is_idempotent(
     api_client: TestClient,
     sample_database: Path,

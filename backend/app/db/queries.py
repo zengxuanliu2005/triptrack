@@ -23,6 +23,46 @@ from app.models.core import (
     TripRead,
 )
 
+LEGACY_PLACE_COLUMNS_SQL = ", ".join(
+    (
+        "id",
+        "name",
+        "type",
+        "address",
+        "longitude",
+        "latitude",
+        "amap_poi_id",
+        "navigation_note",
+        "description",
+        "needs_location_review",
+        "created_at",
+        "updated_at",
+    )
+)
+LEGACY_ITINERARY_ITEM_COLUMNS_SQL = ", ".join(
+    (
+        "id",
+        "day_id",
+        "place_id",
+        "title",
+        "item_type",
+        "position",
+        "planned_start",
+        "planned_end",
+        "duration_minutes",
+        "time_mode",
+        "priority",
+        "status",
+        "description",
+        "user_note",
+        "rating",
+        "skip_reason",
+        "actual_duration_minutes",
+        "created_at",
+        "updated_at",
+    )
+)
+
 
 def _row_data(row: sqlite3.Row) -> dict[str, Any]:
     return dict(row)
@@ -69,7 +109,7 @@ def _load_places_for_items(
     placeholders = ", ".join("?" for _ in place_ids)
     rows = connection.execute(
         f"""
-        SELECT *
+        SELECT {LEGACY_PLACE_COLUMNS_SQL}
         FROM places
         WHERE id IN ({placeholders})
         """,
@@ -231,8 +271,8 @@ def get_day_itinerary(
                 return None
 
             item_rows = connection.execute(
-                """
-                SELECT *
+                f"""
+                SELECT {LEGACY_ITINERARY_ITEM_COLUMNS_SQL}
                 FROM itinerary_items
                 WHERE day_id = ?
                 ORDER BY position, id
@@ -260,8 +300,8 @@ def list_places(
 ) -> list[PlaceRead]:
     def operation(connection: sqlite3.Connection) -> list[PlaceRead]:
         rows = connection.execute(
-            """
-            SELECT *
+            f"""
+            SELECT {LEGACY_PLACE_COLUMNS_SQL}
             FROM places
             ORDER BY name, id
             """
@@ -279,7 +319,7 @@ def get_place(
 ) -> PlaceRead | None:
     def operation(connection: sqlite3.Connection) -> PlaceRead | None:
         row = connection.execute(
-            "SELECT * FROM places WHERE id = ?",
+            f"SELECT {LEGACY_PLACE_COLUMNS_SQL} FROM places WHERE id = ?",
             (str(place_id),),
         ).fetchone()
         return (
@@ -302,7 +342,11 @@ def get_itinerary_item(
     ) -> ItineraryItemRead | None:
         with _read_snapshot(connection):
             row = connection.execute(
-                "SELECT * FROM itinerary_items WHERE id = ?",
+                f"""
+                SELECT {LEGACY_ITINERARY_ITEM_COLUMNS_SQL}
+                FROM itinerary_items
+                WHERE id = ?
+                """,
                 (str(item_id),),
             ).fetchone()
             if row is None:

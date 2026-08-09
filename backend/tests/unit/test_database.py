@@ -16,6 +16,10 @@ from app.db.connection import (
     existing_database_connection,
 )
 from app.db.migrations import migrate_database
+from app.db.queries import (
+    LEGACY_ITINERARY_ITEM_COLUMNS_SQL,
+    LEGACY_PLACE_COLUMNS_SQL,
+)
 from app.models.core import (
     DayRead,
     ItineraryItemRead,
@@ -69,6 +73,10 @@ READ_MODEL_BY_TABLE: dict[str, type[TimestampedApiModel]] = {
     "days": DayRead,
     "places": PlaceRead,
     "itinerary_items": ItineraryItemRead,
+}
+LEGACY_READ_COLUMNS_BY_TABLE = {
+    "places": LEGACY_PLACE_COLUMNS_SQL,
+    "itinerary_items": LEGACY_ITINERARY_ITEM_COLUMNS_SQL,
 }
 
 
@@ -743,8 +751,9 @@ def test_created_and_updated_timestamps_default_to_aware_utc(
 ) -> None:
     with existing_database_connection(migrated_database) as connection:
         _insert_core_rows(connection)
+        columns = LEGACY_READ_COLUMNS_BY_TABLE.get(table_name, "*")
         row = connection.execute(
-            f"SELECT * FROM {table_name} LIMIT 1"
+            f"SELECT {columns} FROM {table_name} LIMIT 1"
         ).fetchone()
 
     assert row is not None
@@ -835,8 +844,9 @@ def test_business_tables_accept_timestamp_hour_boundaries(
             created_at=timestamp,
             updated_at=timestamp,
         )
+        columns = LEGACY_READ_COLUMNS_BY_TABLE.get(table_name, "*")
         row = connection.execute(
-            f"SELECT * FROM {table_name} WHERE id = ?",
+            f"SELECT {columns} FROM {table_name} WHERE id = ?",
             (BUSINESS_TABLE_IDS[table_name],),
         ).fetchone()
 

@@ -1,18 +1,18 @@
 # TripTrack 项目状态
 
 - 当前日期：2026-08-09
-- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 planning/documentation gate 已完成 final closure review，规划已冻结，7 份规划文档尚待用户提交
+- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 planning 已冻结于 `81abb9f`；M2.5-02 implementation、adversarial review 和 full verify 已完成，尚待用户提交
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
-- 本次规划文档提交前基线：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
+- M2.5-01 planning 冻结提交：`81abb9f`
 - M0 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
 - M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
 - M2 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
-- Git 状态摘要：M2.5-01 原始文档编辑开始时工作区干净；final closure check 已通过，当前仍只有下列 7 份未提交规划文档发生变化。
-- 数据文件状态：`data/travel.db` 不存在；已只读确认 `data/phone-qa.db` 存在，它是 disposable QA 数据且不属于 Git，本次未读取或修改其内容。
-- 冻结合同：M0、M1、M2、`0001_core_schema.sql`、migration runner、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均不得在规划任务中改变。
+- Git 状态摘要：M2.5-02 的 5 个 backend implementation/test 文件及本次 `docs/STATUS.md` closure 更新尚未提交；没有 staged 或 untracked 文件。
+- 数据文件状态：`data/travel.db` 不存在；已只读确认 `data/phone-qa.db` 存在，它是 disposable QA 数据且不属于 Git；M2.5-02 未读取或修改正式数据及 WAL/SHM sidecar。
+- 冻结合同：M0、M1、M2、`0001_core_schema.sql`、migration runner、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
 
-## M2.5 规划状态
+## M2.5 当前状态
 
 已经确认的产品决策基线：
 
@@ -30,37 +30,41 @@
 - AMap Key 在 Iteration 1 仅使用环境变量。
 - Transport 自动识别和管理员 Dashboard 不属于 M2.5。
 
-M2.5-01 完成状态与尚未实施边界：
+### M2.5-01 — planning/documentation gate
 
-- 没有 M2.5 生产代码。
-- 没有创建或修改任何 migration；当前 schema 仍只有冻结的 `0001`。
-- 没有增加依赖或修改 lockfile。
-- 没有修改数据库或测试数据。
-- M2.5-01 final closure check 已完成：四项 closure check、fingerprint v1/v2/v3/v4 chain、no-key/manual-first core path、immutable `0002`/`0003`/`0004` regression 与 guard-before-create regression 全部通过；No P0 findings、No P1 findings，结论为 PASS。
-- M2.5 scope、contracts、roadmap 和 micro-milestones 已完成规划冻结；这只表示 M2.5-01 planning/documentation gate 完成，不表示 M2.5 整体完成。
-- 当前 7 份规划文档仍尚未由用户 commit；documentation commit 完成前禁止开始 M2.5-02，也不可开始任何代码、M3 或 Iteration 1.5。
-- 当前唯一下一任务：用户在普通终端提交 M2.5-01 planning documents；Codex 不执行该 commit。
-- Documentation commit 完成后，关闭当前 Codex session；新开 Codex session，唯一任务为 `M2.5-02 — SELECT * compatibility cleanup`。M2.5-02 尚未开始。
+- Planning 已在 commit `81abb9f` 冻结。
+- 该提交只完成 M2.5 规划冻结；M2.5 整体仍未完成。
 
-本次 session 只修改或新增：
+### M2.5-02 — SELECT * compatibility cleanup
 
-- `docs/PRODUCT_SPEC.md`
-- `docs/ROADMAP.md`
-- `docs/PLAN_ITERATION_1.md`
-- `docs/PLAN_M2_5.md`
-- `docs/DECISIONS.md`
-- `docs/TEST_PLAN.md`
-- `docs/STATUS.md`
+- Implementation complete：`places` 与 `itinerary_items` 的受影响冻结读取路径已改为 explicit legacy projections；当前 M1/M2 API shape、排序、CRUD、Today 行为及 authoritative snapshot 语义保持不变。
+- Targeted tests passed：覆盖 Place list/detail、nested Place、Day itinerary、item detail、create/update/delete authoritative snapshot，以及 disposable SQLite future-extra-column compatibility regression。
+- Future-column regression 在当前真实测试 schema 上对 `places` 和 `itinerary_items` 执行 `ALTER TABLE`，写入非空 sentinel，并通过 production read/API path 确认 future columns 不进入冻结 model/API shape。
+- Adversarial review passed：No P0 findings、No P1 findings、No P2 findings；结论为 `PASS — M2.5-02 may proceed to full verify`。
+- Full verify passed：
+  - frontend lint PASS
+  - frontend typecheck PASS
+  - frontend tests：57 passed
+  - frontend production build PASS
+  - backend lint PASS
+  - backend unit tests：257 passed
+  - backend API tests：70 passed
+  - backend static integration tests：58 passed
+  - same-origin production smoke PASS
+  - All configured verification steps passed
+- Implementation/review/verification complete；M2.5-02 尚未由用户 commit。
+- 本 milestone 没有 migration、frontend、dependency 或 production data changes；没有创建 `0002`，正式 schema 仍只有冻结的 `0001`。
+- M2.5 整体仍未完成；M2.5-02 commit 完成前禁止开始 M2.5-03。
 
-## 本次规划文档验证
+M2.5-02 当前未提交 implementation/test 文件：
 
-- `git diff --check`：通过，无空白错误。
-- `git status --short --branch`：只有上述五份已跟踪文档修改，以及 `docs/ROADMAP.md`、`docs/PLAN_M2_5.md` 两份未跟踪新文档。
-- `git diff --stat` 与 `git diff --name-only`：只列出五份已跟踪文档；Git 在未暂存状态下不会把两份新文档计入这两个命令，二者由 `git status` 明确列出。
-- 两份未跟踪文档 `PLAN_M2_5.md`、`ROADMAP.md` 已完整重读，并另行检查行尾空白，无异常输出。
-- 禁止范围检查：`AGENTS.md`、`README.md`、backend、frontend、migration、依赖/lockfile、`.env.example` 和 `data/` 均无 Git diff。
-- Final closure check：四项 closure 条件全部 PASS，fingerprint chain、no-key/manual-first、immutable migration chain 与 guard-before-create 回归均 PASS；No P0 findings、No P1 findings。M2.5-01 规划已冻结，但 7 份规划文档仍待用户提交。
-- 本轮未运行 pytest、npm 或完整 verify；纯文档任务不需要运行代码验证。
+- `backend/app/db/itinerary.py`
+- `backend/app/db/queries.py`
+- `backend/tests/api/test_days_read.py`
+- `backend/tests/api/test_itinerary_crud.py`
+- `backend/tests/unit/test_database.py`
+
+本次 closure session 只新增 `docs/STATUS.md` 变化，没有再次修改上述 5 个 backend 文件。
 
 ## M2 冻结记录
 
@@ -233,7 +237,7 @@ M2.5-01 完成状态与尚未实施边界：
 
 ## 明确尚未实现
 
-- M2.5 的 TripEvent、projections、category wizard、derived time mode、AMap/manual Place provider 和 legacy/Event 混合时间线。
+- M2.5-03 及后续的 TripEvent、projections、category wizard、derived time mode、AMap/manual Place provider 和 legacy/Event 混合时间线。
 - M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
 - 跨日期移动及两日版本校验。
 - 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
@@ -243,4 +247,4 @@ M2.5-01 完成状态与尚未实施边界：
 
 ## 下一次会话唯一建议任务
 
-用户在普通终端提交当前 7 份 M2.5-01 planning documents。Documentation commit 完成后关闭当前 Codex session；随后新开 Codex session，并把唯一任务限定为 `M2.5-02 — SELECT * compatibility cleanup`。提交完成前不得开始 M2.5-02；M2.5 整体尚未完成。
+用户在普通终端提交 M2.5-02。Commit 完成后关闭当前 Codex session；随后新开 Codex session，并把唯一任务限定为 `M2.5-03`。M2.5-02 commit 完成前不得开始 M2.5-03；M2.5 整体尚未完成。本文件不预测 commit hash。

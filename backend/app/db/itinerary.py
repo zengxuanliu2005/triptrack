@@ -17,6 +17,10 @@ from app.db.connection import (
     DatabaseUnavailableError,
     existing_database_connection,
 )
+from app.db.queries import (
+    LEGACY_ITINERARY_ITEM_COLUMNS_SQL,
+    LEGACY_PLACE_COLUMNS_SQL,
+)
 from app.models.core import (
     DayItineraryRead,
     DayRead,
@@ -103,8 +107,8 @@ def _load_day_itinerary(
         raise ItineraryMutationNotFoundError("Day")
 
     item_rows = connection.execute(
-        """
-        SELECT *
+        f"""
+        SELECT {LEGACY_ITINERARY_ITEM_COLUMNS_SQL}
         FROM itinerary_items
         WHERE day_id = ?
         ORDER BY position, id
@@ -123,7 +127,7 @@ def _load_day_itinerary(
         placeholders = ", ".join("?" for _ in place_ids)
         place_rows = connection.execute(
             f"""
-            SELECT *
+            SELECT {LEGACY_PLACE_COLUMNS_SQL}
             FROM places
             WHERE id IN ({placeholders})
             """,
