@@ -1,18 +1,20 @@
 # TripTrack 项目状态
 
 - 当前日期：2026-08-10
-- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 已冻结于 `81abb9f`；M2.5-02 已冻结于 `eac5fba`；M2.5-03 已冻结于 `5f9dc5d`；M2.5-04A implementation、review closure 和 full verify 已完成，尚待用户提交
+- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 已冻结于 `81abb9f`；M2.5-02 已冻结于 `eac5fba`；M2.5-03 已冻结于 `5f9dc5d`；M2.5-04A 已冻结于 `f2457e9`；M2.5-04B implementation、adversarial review、P2 regression closure、narrow re-review 和 full verify 已完成，尚待用户提交
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
 - M2.5-01 planning 冻结提交：`81abb9f`
 - M2.5-02 compatibility cleanup 冻结提交：`eac5fba`
 - M2.5-03 Place provider metadata 冻结提交：`5f9dc5d`
-- M2.5-04A 提交前基线：`5f9dc5dc68b6b51b53d2cb0152bec50e4c04c4e9`
+- M2.5-04A TripEvent schema 冻结提交：`f2457e9 feat: add immutable TripEvent schema migration`
+- 当前 local HEAD 与 `origin/iteration-1`：`f2457e985adad34e970ff858e9bec422919f63d5`
+- M2.5-04B 提交前基线：`f2457e985adad34e970ff858e9bec422919f63d5`
 - M0 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
 - M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
 - M2 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
-- Git 状态摘要：M2.5-04A 的 6 个 implementation/migration/test/smoke 文件及本次 `docs/STATUS.md` closure 更新尚未提交；没有 staged 文件。
-- 数据文件状态：M2.5-04A migration/schema tests、production smoke 和 full verify 均使用 disposable temporary SQLite database；未读取、连接、迁移或修改正式数据及 WAL/SHM sidecar。
+- Git 状态摘要：M2.5-04B 的 7 个 implementation/migration/test/smoke 文件及本次 `docs/STATUS.md` closure 更新尚未提交；`0004_projection_links.sql` 与 dedicated 0004 test 尚为 untracked，没有 staged 文件。
+- 数据文件状态：M2.5-04B migration/schema tests、production smoke 和 full verify 均使用 disposable temporary SQLite database；未读取、连接、迁移或修改 production/QA 数据及 WAL/SHM sidecar。
 - 冻结合同：M0、M1、M2、`0001_core_schema.sql`、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
 
 ## M2.5 当前状态
@@ -84,9 +86,9 @@
 
 ### M2.5-04A — immutable 0003 TripEvent canonical schema
 
-- Implementation complete：新增最终 candidate `0003_trip_events.sql`，建立 18 列 `trip_events` canonical business entity storage。当前 M2 application 尚不读写该表，migration 完成后表为空。
-- 当前 production migration chain 为 `0001 → 0002 → 0003`，current production migration version 为 `3`。
-- `TripEvent` 是新结构化旅行事项的 canonical business entity；`ItineraryItem` 仍是未来 daily timeline projection。`itinerary_items.event_id/event_role` 尚未增加，`0004` projection links/constraints 尚未开始。
+- Implementation complete：最终 `0003_trip_events.sql` 建立 18 列 `trip_events` canonical business entity storage；已由用户提交为 `f2457e9 feat: add immutable TripEvent schema migration`，并 push 到 `origin/iteration-1`。
+- 04A gate 的 migration chain 为 `0001 → 0002 → 0003`、version `3`；04B 已在此基础上把 production current version 推进到 `4`。
+- `TripEvent` 是新结构化旅行事项的 canonical business entity；`ItineraryItem` 是未来 daily timeline projection。04A 提交时尚无 projection links 或 production Event writer；links 现由独立 04B candidate `0004` 提供。
 - Frozen category/subtype pair matrix 由 table-level DB `CHECK` 强制：transport 对应 flight/train/ferry，lodging 对应 lodging，activity 对应 attraction/check_in_spot/experience，dining 对应 breakfast/lunch/dinner/cafe/other_dining，other 对应 other。测试覆盖 13 个合法 pair 成功及其余 52 个 Cartesian cross-pairs 拒绝。
 - `details_json` 必须是 JSON object，且 `details_json.kind` 必须是 TEXT 并与 `subtype` 一致；subtype-specific 内部业务校验仍属于后续 details models，不在 0003 重复实现。
 - `create_fingerprint` 为 `NOT NULL`、64 字符 lowercase SHA-256 hex TEXT；`create_fingerprint_version` 是独立正整数并允许未来版本，不限制为 v1，也不保存完整 create payload 或 provider raw response。
@@ -110,9 +112,83 @@
 - Immutable migration hashes：
   - 0001：`845bbc2466ea4746162c914ecb1b8ecd9f56eed1e0732b76f2df4c3496556c6e`
   - 0002：`e25640c82b80a619f20e3192e4ce894072b376821eef27b95bb824df8bba75c2`
-  - 0003 final candidate：`9c98617157ce0f0c24f3251249eaedd4c88d3fd24acc85a11d5e249ac4db8c57`
-- 0001 与 0002 未修改。M2.5-04A 尚未由用户 commit；用户提交后 0003 即永久 immutable，后续 milestone 不得回改。
-- M2.5 整体仍未完成。M2.5-04A commit 前不得开始 M2.5-04B。
+  - 0003：`9c98617157ce0f0c24f3251249eaedd4c88d3fd24acc85a11d5e249ac4db8c57`
+- 0001、0002 与 0003 均已提交并永久 immutable，后续 milestone 不得回改。
+
+### M2.5-04B — immutable 0004 projection links / constraints
+
+- Implementation complete：新增 final candidate `0004_projection_links.sql`，只扩展现有 `itinerary_items` 的持久化 projection links 与数据库完整性约束；没有创建任何 production Event、projection 或 writer，也没有推断或转换 legacy item。
+- Current production migration chain 为 `0001 → 0002 → 0003 → 0004`，current version 为 `4`，正常 history 为 `(1, 2, 3, 4)`。
+- `event_id` 的 physical definition 为 nullable `TEXT DEFAULT NULL`，引用 `trip_events(id)`，使用 `ON DELETE CASCADE`；删除 Event 会删除其全部 linked projections，不会把它们 `SET NULL` 后伪装成 legacy row，也不会删除 Place。
+- `event_role` 的 physical definition 为 nullable `TEXT DEFAULT NULL`，仅允许以下 canonical role：
+  - `single`
+  - `departure`
+  - `arrival`
+  - `check_in`
+  - `check_out`
+- Frozen physical role/category compatibility：
+  - transport：`single`、`departure`、`arrival`
+  - lodging：`check_in`、`check_out`
+  - activity：`single`
+  - dining：`single`
+  - other：`single`
+- Frozen representation 仍为：
+  - same-day transport → `single`
+  - cross-day transport → `departure` + `arrival`
+  - lodging → `check_in` + `check_out`
+  - activity/dining/other → `single`
+- 04B 只建立允许这些状态安全持久化的 physical domain；没有实现 actual projection generation，也没有在数据库中强制某个 Event 当前必须拥有完整 role set。
+- 0004 已完成的 invariants：
+  - `event_id/event_role` 必须同时为 `NULL` 或同时 non-NULL。
+  - `event_role` 同时执行 SQLite physical TEXT type 与 exact domain enforcement，拒绝非 canonical text values。
+  - Partial `UNIQUE(event_id, event_role)` 保证同一 Event 的同一 role 至多一条，同时允许任意数量的 legacy `NULL/NULL` rows。
+  - Non-NULL `event_id` 必须引用真实 `trip_events(id)`。
+  - Event-backed item 的 `TripEvent.trip_id` 必须等于其 `Day.trip_id`；child INSERT、`event_id`/`day_id` UPDATE、二者 simultaneous final-state UPDATE 均受保护。
+  - `days.trip_id` 与 `trip_events.trip_id` 的 parent mutation 方向也受保护，不能反向制造 cross-Trip projection。
+  - Child INSERT/UPDATE 必须满足 frozen role/category matrix；`trip_events.category` parent mutation 也不能使既有 projection role 失效。
+- Event-backed row 可以通过一次合法的 atomic mutation 转回 `event_id=NULL/event_role=NULL`；禁止 one-sided link state。是否允许该业务转换及 Event-backed legacy mutation guard 仍由后续 Event service/API boundary 管理。
+- Day 删除沿用既有 `Day → itinerary_items` cascade，只删除该 Day 的 projections，保留 TripEvent 与 Place；complete role-set reconciliation 不属于 04B。Event 删除按新 FK cascade 删除其全部 projections，保留 legacy items、unrelated Events/projections、Days 与 Places。
+- Populated v3→v4 upgrade 不 backfill 或改写业务数据：legacy row 的 ID、Day/Place refs、position、时间、状态、notes 与其他值保持不变，并自然得到 `event_id=NULL/event_role=NULL`；既有 TripEvent rows 不变。
+- M2 legacy API/DTO exact shape 保持不变。Legacy POST 创建 `NULL/NULL` row，PATCH/DELETE 继续走冻结路径；Day/Today、item detail、mutation response 与 persistence reads 均不新增 `event_id/event_role` 字段。
+- Production startup 的 version-4 required-schema validation 现在要求：
+  - `itinerary_items.event_id` column
+  - `itinerary_items.event_role` column
+  - exact `event_id → trip_events(id) ON DELETE CASCADE` FK semantics
+  - 0004 required named partial unique index 与 integrity triggers
+- 若 history 为 `(1, 2, 3, 4)` 但 columns、exact FK/CASCADE 或任一 required named object 损坏/缺失，startup fail closed；不会 replay 0004、不会自动修复、不会把数据库报告为 healthy version 4，history 与 legacy data 保持不变。
+- Historical required-schema validation 继续按 effective latest version 隔离：0001-only → v1、0002-only → v2、0003-only → v3、production default → v4；历史 artifact tests 没有被 version-4 objects 反向阻断。
+- 首次 adversarial review 结果为 No P0、No P1，并发现 3 个 P2 checked-in regression gaps：
+  1. simultaneous final-state child mutations
+  2. exact FK/CASCADE corruption regression
+  3. Event multi-role CASCADE isolation
+- 同一 session 随后只在 dedicated 0004 test module 中补齐 6 个 regressions。Final narrow re-review 确认：
+  - simultaneous `event_id+day_id` legal final state PASS
+  - simultaneous `event_id+day_id` invalid final state PASS
+  - simultaneous `event_id+event_role` legal final state PASS
+  - simultaneous `event_id+event_role` invalid final state PASS
+  - exact FK/CASCADE corruption 与 production startup fail-closed PASS
+  - history preservation / no replay PASS
+  - Event multi-role CASCADE isolation PASS
+  - unrelated Event/projection、legacy item 与 Place preservation PASS
+- Final narrow re-review：No P0 findings、No P1 findings、No P2 findings；结论为 `PASS — M2.5-04B may proceed to full verify`。
+- Final Mac full verify passed：
+  - frontend lint PASS
+  - frontend typecheck PASS
+  - frontend tests：57 passed
+  - frontend production build PASS
+  - backend lint PASS
+  - backend unit tests：500 passed
+  - backend API tests：70 passed
+  - backend integration tests：58 passed
+  - same-origin production smoke PASS，使用 isolated temporary SQLite database
+  - All configured verification steps passed
+- Immutable migration hashes：
+  - 0001 immutable：`845bbc2466ea4746162c914ecb1b8ecd9f56eed1e0732b76f2df4c3496556c6e`
+  - 0002 immutable：`e25640c82b80a619f20e3192e4ce894072b376821eef27b95bb824df8bba75c2`
+  - 0003 immutable：`9c98617157ce0f0c24f3251249eaedd4c88d3fd24acc85a11d5e249ac4db8c57`
+  - 0004 final candidate：`c9e06d5c8fc936ebed9483ec825c17229cfcb08625cdf2d420f49b30f8af2a36`
+- 0004 尚未由用户 commit，因此当前仍是 final candidate；用户提交后 0004 正式 immutable，后续 milestone 不得回改。
+- 04B 没有实现 Event Pydantic/details domain、Event API、projection engine、projection reconciliation、complete role-set state machine、`event_managed` legacy API guard、frontend wizard、AMap provider 或 M2.5-05。
 
 ## M2 冻结记录
 
@@ -153,7 +229,7 @@
 
 ## 数据库与顺序
 
-- M2 基线行为未改变；M2.5-04A 新增最终 candidate `0003`，当前 production migration chain 为 `0001 → 0002 → 0003`，`current_version=3`。
+- M2 基线行为未改变；M2.5-04A 的 immutable `0003` 与 M2.5-04B final candidate `0004` 已把当前 production migration chain 推进为 `0001 → 0002 → 0003 → 0004`，`current_version=4`。
 - 创建和删除使用 `BEGIN IMMEDIATE` 单事务。
 - 每次创建或删除在事务内把当天 positions 规范为连续 `0..n-1`，并仅递增一次 `days.order_version`。
 - 位置归一先移动到不碰撞的高位临时区，再写最终位置；任一步失败会回滚项目、位置和版本。
@@ -285,7 +361,7 @@
 
 ## 明确尚未实现
 
-- M2.5-04B 及后续的 projection links/constraints、Event details models/API、category wizard、derived time mode 和 legacy/Event 混合时间线尚未实现；AMap/manual Place provider 的业务逻辑、API 和 UI 仍未实现。当前只新增尚无 production write path 的 canonical `trip_events` storage，未创建 projections，也未修改 legacy items。
+- M2.5-05 及后续的 Event details models/API、projection engine、complete role-set state machine、projection reconciliation、`event_managed` legacy API guard、category wizard、derived time mode 和 legacy/Event mixed timeline 尚未实现；AMap/manual Place provider 的业务逻辑、API 和 UI 仍未实现。当前只有 canonical `trip_events` storage 与 safe projection-link physical schema，没有 production Event writer，也没有实际创建 projections。
 - M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
 - 跨日期移动及两日版本校验。
 - 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
@@ -295,4 +371,4 @@
 
 ## 下一次会话唯一建议任务
 
-用户在普通终端提交 M2.5-04A。M2.5-04A commit 完成前不得开始 M2.5-04B；M2.5 整体尚未完成。Commit 完成后关闭当前 Codex session，再新开 Codex session，并把唯一任务限定为 `M2.5-04B — immutable 0004 projection links/constraints`。本文件不预测新的 commit hash。
+当前唯一下一任务是用户在普通终端提交 M2.5-04B。提交前不得开始 M2.5-05。提交完成且 working tree clean 后，M2.5-04B 才正式 complete、`0004_projection_links.sql` 才正式 immutable；随后关闭当前 Codex session，新开 Codex session，并只在用户明确指定后开始下一 micro-milestone `M2.5-05`。本文件不设计 M2.5-05 implementation details，也不预测新的 commit hash。

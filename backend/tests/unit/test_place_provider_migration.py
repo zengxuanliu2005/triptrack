@@ -322,8 +322,8 @@ def test_fresh_database_applies_final_place_provider_schema(
             "PRAGMA foreign_key_check"
         ).fetchall()
 
-    assert status.current_version == status.latest_version == 3
-    assert status.applied_versions == (1, 2, 3)
+    assert status.current_version == status.latest_version == 4
+    assert status.applied_versions == (1, 2, 3, 4)
     assert set(columns) >= {
         "source_provider",
         "source_ref",
@@ -348,6 +348,7 @@ def test_fresh_database_applies_final_place_provider_schema(
         (1, "core_schema"),
         (2, "place_provider_metadata"),
         (3, "trip_events"),
+        (4, "projection_links"),
     ]
     assert integrity_check == "ok"
     assert foreign_key_violations == []

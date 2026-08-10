@@ -58,9 +58,9 @@ def test_migration_applies_the_core_schema_to_an_empty_database(
 
     result = migrate_database(database_path, require_temporary=True)
 
-    assert result.current_version == 3
-    assert result.latest_version == 3
-    assert result.applied_versions == (1, 2, 3)
+    assert result.current_version == 4
+    assert result.latest_version == 4
+    assert result.applied_versions == (1, 2, 3, 4)
     assert _table_names(database_path) == EXPECTED_TABLES
     assert FUTURE_TABLES.isdisjoint(_table_names(database_path))
 
@@ -158,8 +158,8 @@ def test_migration_status_is_queryable_and_timestamped_in_utc(
             """
         ).fetchall()
 
-    assert status.current_version == status.latest_version == 3
-    assert status.applied_versions == (1, 2, 3)
+    assert status.current_version == status.latest_version == 4
+    assert status.applied_versions == (1, 2, 3, 4)
     assert [
         (row["version"], row["name"])
         for row in rows
@@ -167,6 +167,7 @@ def test_migration_status_is_queryable_and_timestamped_in_utc(
         (1, "core_schema"),
         (2, "place_provider_metadata"),
         (3, "trip_events"),
+        (4, "projection_links"),
     ]
     for row in rows:
         applied_at = datetime.fromisoformat(
@@ -215,7 +216,7 @@ def test_repeated_migration_does_not_reapply_schema(
             """
         ).fetchall()
 
-    assert result.applied_versions == (1, 2, 3)
+    assert result.applied_versions == (1, 2, 3, 4)
     assert [tuple(row) for row in records] == first_records
 
 
@@ -241,6 +242,7 @@ def test_claimed_version_without_core_tables_fails_schema_validation(
                 (1, "core_schema"),
                 (2, "place_provider_metadata"),
                 (3, "trip_events"),
+                (4, "projection_links"),
             ],
         )
 
@@ -252,7 +254,7 @@ def test_current_history_with_missing_trip_events_fails_schema_validation(
     database_path: Path,
 ) -> None:
     migrated = migrate_database(database_path, require_temporary=True)
-    assert migrated.applied_versions == (1, 2, 3)
+    assert migrated.applied_versions == (1, 2, 3, 4)
 
     with existing_database_connection(database_path) as connection:
         connection.execute(
@@ -280,8 +282,8 @@ def test_current_history_with_missing_trip_events_fails_schema_validation(
         connection.execute("DROP TABLE trip_events")
 
     claimed = get_migration_status(database_path)
-    assert claimed.current_version == claimed.latest_version == 3
-    assert claimed.applied_versions == (1, 2, 3)
+    assert claimed.current_version == claimed.latest_version == 4
+    assert claimed.applied_versions == (1, 2, 3, 4)
 
     with pytest.raises(MigrationError, match="required core tables"):
         migrate_database(database_path, require_temporary=True)

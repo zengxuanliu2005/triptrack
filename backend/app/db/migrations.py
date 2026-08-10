@@ -23,6 +23,20 @@ REQUIRED_CORE_TABLES = frozenset(
     {"trips", "days", "places", "itinerary_items", "trip_events"}
 )
 TRIP_EVENTS_MIGRATION_VERSION = 3
+PROJECTION_LINKS_MIGRATION_VERSION = 4
+REQUIRED_PROJECTION_LINK_COLUMNS = frozenset({"event_id", "event_role"})
+REQUIRED_PROJECTION_LINK_OBJECTS = {
+    "index_itinerary_items_event_role_unique": "index",
+    "trigger_itinerary_items_event_link_pair_insert": "trigger",
+    "trigger_itinerary_items_event_link_pair_update": "trigger",
+    "trigger_itinerary_items_event_trip_insert": "trigger",
+    "trigger_itinerary_items_event_trip_update": "trigger",
+    "trigger_days_event_trip_update": "trigger",
+    "trigger_trip_events_projection_trip_update": "trigger",
+    "trigger_itinerary_items_event_role_insert": "trigger",
+    "trigger_itinerary_items_event_role_update": "trigger",
+    "trigger_trip_events_projection_role_update": "trigger",
+}
 CREATE_MIGRATION_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
@@ -264,6 +278,53 @@ def _validate_required_schema(
         )
 
 
+def _validate_projection_link_schema(connection: sqlite3.Connection) -> None:
+    try:
+        columns = {
+            str(row["name"])
+            for row in connection.execute(
+                "PRAGMA table_info(itinerary_items)"
+            ).fetchall()
+        }
+        object_names = tuple(sorted(REQUIRED_PROJECTION_LINK_OBJECTS))
+        placeholders = ", ".join("?" for _ in object_names)
+        objects = {
+            str(row["name"]): str(row["type"])
+            for row in connection.execute(
+                f"""
+                SELECT name, type
+                FROM sqlite_master
+                WHERE name IN ({placeholders})
+                """,
+                object_names,
+            ).fetchall()
+        }
+        foreign_keys = {
+            (
+                str(row["from"]),
+                str(row["table"]),
+                str(row["to"]),
+                str(row["on_delete"]),
+            )
+            for row in connection.execute(
+                "PRAGMA foreign_key_list(itinerary_items)"
+            ).fetchall()
+        }
+    except sqlite3.Error as error:
+        raise MigrationError(
+            "The projection link schema could not be verified."
+        ) from error
+
+    if (
+        not REQUIRED_PROJECTION_LINK_COLUMNS.issubset(columns)
+        or objects != REQUIRED_PROJECTION_LINK_OBJECTS
+        or ("event_id", "trip_events", "id", "CASCADE") not in foreign_keys
+    ):
+        raise MigrationError(
+            "The migrated database is missing required projection link schema."
+        )
+
+
 def migrate_database(
     database_path: str | Path,
     *,
@@ -319,6 +380,8 @@ def migrate_database(
                 connection,
                 required_tables=required_tables,
             )
+            if migrations[-1].version >= PROJECTION_LINKS_MIGRATION_VERSION:
+                _validate_projection_link_schema(connection)
     except DatabaseUnavailableError:
         raise
 

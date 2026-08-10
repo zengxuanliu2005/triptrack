@@ -145,6 +145,26 @@ def _upgrade_to_0003(database_path: Path, migrations_dir: Path) -> None:
     assert status.applied_versions == (1, 2, 3)
 
 
+@pytest.fixture
+def migrated_database(database_path: Path, tmp_path: Path) -> Path:
+    migrations_dir = tmp_path / "historical-0003-migrations"
+    migrations_dir.mkdir()
+    for migration in (
+        CORE_MIGRATION,
+        PLACE_PROVIDER_MIGRATION,
+        TRIP_EVENT_MIGRATION,
+    ):
+        shutil.copyfile(migration, migrations_dir / migration.name)
+    status = migrate_database(
+        database_path,
+        migrations_dir=migrations_dir,
+        require_temporary=True,
+    )
+    assert status.current_version == status.latest_version == 3
+    assert status.applied_versions == (1, 2, 3)
+    return database_path
+
+
 def _insert_trip_day_places_and_item(connection: sqlite3.Connection) -> None:
     connection.execute(
         """
@@ -340,8 +360,21 @@ def test_immutable_migration_checksums_are_unchanged() -> None:
 
 def test_fresh_database_applies_0001_through_0003(
     database_path: Path,
+    tmp_path: Path,
 ) -> None:
-    status = migrate_database(database_path, require_temporary=True)
+    migrations_dir = tmp_path / "fresh-0003-migrations"
+    migrations_dir.mkdir()
+    for migration in (
+        CORE_MIGRATION,
+        PLACE_PROVIDER_MIGRATION,
+        TRIP_EVENT_MIGRATION,
+    ):
+        shutil.copyfile(migration, migrations_dir / migration.name)
+    status = migrate_database(
+        database_path,
+        migrations_dir=migrations_dir,
+        require_temporary=True,
+    )
 
     with existing_database_connection(database_path) as connection:
         history = [
@@ -1031,12 +1064,29 @@ def test_trip_delete_cascades_event_but_preserves_places(
 
 def test_reopen_keeps_0003_history_and_schema_stable(
     database_path: Path,
+    tmp_path: Path,
 ) -> None:
-    first = migrate_database(database_path, require_temporary=True)
+    migrations_dir = tmp_path / "reopen-0003-migrations"
+    migrations_dir.mkdir()
+    for migration in (
+        CORE_MIGRATION,
+        PLACE_PROVIDER_MIGRATION,
+        TRIP_EVENT_MIGRATION,
+    ):
+        shutil.copyfile(migration, migrations_dir / migration.name)
+    first = migrate_database(
+        database_path,
+        migrations_dir=migrations_dir,
+        require_temporary=True,
+    )
     with existing_database_connection(database_path) as connection:
         before = _schema_snapshot(connection)
 
-    second = migrate_database(database_path, require_temporary=True)
+    second = migrate_database(
+        database_path,
+        migrations_dir=migrations_dir,
+        require_temporary=True,
+    )
     with existing_database_connection(database_path) as connection:
         after = _schema_snapshot(connection)
 
