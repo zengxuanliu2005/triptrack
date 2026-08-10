@@ -20,8 +20,9 @@ MIGRATION_FILENAME = re.compile(
 )
 INITIAL_MIGRATION_FILENAME = "0001_core_schema.sql"
 REQUIRED_CORE_TABLES = frozenset(
-    {"trips", "days", "places", "itinerary_items"}
+    {"trips", "days", "places", "itinerary_items", "trip_events"}
 )
+TRIP_EVENTS_MIGRATION_VERSION = 3
 CREATE_MIGRATION_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
@@ -236,8 +237,12 @@ def _apply_migration(
         raise cleanup_error from safety_error
 
 
-def _validate_required_schema(connection: sqlite3.Connection) -> None:
-    placeholders = ", ".join("?" for _ in REQUIRED_CORE_TABLES)
+def _validate_required_schema(
+    connection: sqlite3.Connection,
+    *,
+    required_tables: frozenset[str],
+) -> None:
+    placeholders = ", ".join("?" for _ in required_tables)
     try:
         rows = connection.execute(
             f"""
@@ -245,7 +250,7 @@ def _validate_required_schema(connection: sqlite3.Connection) -> None:
             FROM sqlite_master
             WHERE type = 'table' AND name IN ({placeholders})
             """,
-            tuple(sorted(REQUIRED_CORE_TABLES)),
+            tuple(sorted(required_tables)),
         ).fetchall()
     except sqlite3.Error as error:
         raise MigrationError(
@@ -253,7 +258,7 @@ def _validate_required_schema(connection: sqlite3.Connection) -> None:
         ) from error
 
     available_tables = {str(row["name"]) for row in rows}
-    if available_tables != REQUIRED_CORE_TABLES:
+    if available_tables != required_tables:
         raise MigrationError(
             "The migrated database is missing required core tables."
         )
@@ -307,7 +312,13 @@ def migrate_database(
                     _apply_migration(connection, migration)
 
             final_applied = _applied_migrations(connection)
-            _validate_required_schema(connection)
+            required_tables = REQUIRED_CORE_TABLES
+            if migrations[-1].version < TRIP_EVENTS_MIGRATION_VERSION:
+                required_tables = REQUIRED_CORE_TABLES - {"trip_events"}
+            _validate_required_schema(
+                connection,
+                required_tables=required_tables,
+            )
     except DatabaseUnavailableError:
         raise
 

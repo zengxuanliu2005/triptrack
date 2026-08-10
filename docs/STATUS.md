@@ -1,17 +1,18 @@
 # TripTrack 项目状态
 
-- 当前日期：2026-08-09
-- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 已冻结于 `81abb9f`；M2.5-02 已冻结于 `eac5fba`；M2.5-03 implementation、review closure 和 full verify 已完成，尚待用户提交
+- 当前日期：2026-08-10
+- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 已冻结于 `81abb9f`；M2.5-02 已冻结于 `eac5fba`；M2.5-03 已冻结于 `5f9dc5d`；M2.5-04A implementation、review closure 和 full verify 已完成，尚待用户提交
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
 - M2.5-01 planning 冻结提交：`81abb9f`
 - M2.5-02 compatibility cleanup 冻结提交：`eac5fba`
-- M2.5-03 提交前基线：`eac5fba`
+- M2.5-03 Place provider metadata 冻结提交：`5f9dc5d`
+- M2.5-04A 提交前基线：`5f9dc5dc68b6b51b53d2cb0152bec50e4c04c4e9`
 - M0 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
 - M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
 - M2 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
-- Git 状态摘要：M2.5-03 的 5 个 implementation/migration/test/smoke 文件及本次 `docs/STATUS.md` closure 更新尚未提交；没有 staged 文件。
-- 数据文件状态：M2.5-03 migration tests、production smoke 和 full verify 均使用 disposable temporary SQLite database；未读取、连接、迁移或修改正式数据及 WAL/SHM sidecar。
+- Git 状态摘要：M2.5-04A 的 6 个 implementation/migration/test/smoke 文件及本次 `docs/STATUS.md` closure 更新尚未提交；没有 staged 文件。
+- 数据文件状态：M2.5-04A migration/schema tests、production smoke 和 full verify 均使用 disposable temporary SQLite database；未读取、连接、迁移或修改正式数据及 WAL/SHM sidecar。
 - 冻结合同：M0、M1、M2、`0001_core_schema.sql`、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
 
 ## M2.5 当前状态
@@ -79,14 +80,39 @@
   - same-origin production smoke PASS
   - All configured verification steps passed
 - Production smoke 首次因 stale `migration_status.current_version == 1` expectation 失败；isolated production audit 证明实际 version 2 与 0002 schema 正常，最小更新 expectation 为 2 后 targeted smoke 和完整 verify 均通过。
-- M2.5-03 implementation/review/verification complete，但尚未由用户 commit；0002 在本次提交后即永久 immutable，不得由后续 milestone 回改。
-- 当前未提交 M2.5-03 文件：
-  - `backend/app/db/migrations.py`
-  - `backend/migrations/0002_place_provider_metadata.sql`
-  - `backend/tests/unit/test_migrations.py`
-  - `backend/tests/unit/test_place_provider_migration.py`
-  - `scripts/smoke_production.py`
-- M2.5 整体仍未完成；M2.5-03 commit 完成前禁止开始 M2.5-04A。
+- M2.5-03 implementation/review/verification complete，已由用户提交并冻结于 `5f9dc5d`；0002 永久 immutable，不得由后续 milestone 回改。
+
+### M2.5-04A — immutable 0003 TripEvent canonical schema
+
+- Implementation complete：新增最终 candidate `0003_trip_events.sql`，建立 18 列 `trip_events` canonical business entity storage。当前 M2 application 尚不读写该表，migration 完成后表为空。
+- 当前 production migration chain 为 `0001 → 0002 → 0003`，current production migration version 为 `3`。
+- `TripEvent` 是新结构化旅行事项的 canonical business entity；`ItineraryItem` 仍是未来 daily timeline projection。`itinerary_items.event_id/event_role` 尚未增加，`0004` projection links/constraints 尚未开始。
+- Frozen category/subtype pair matrix 由 table-level DB `CHECK` 强制：transport 对应 flight/train/ferry，lodging 对应 lodging，activity 对应 attraction/check_in_spot/experience，dining 对应 breakfast/lunch/dinner/cafe/other_dining，other 对应 other。测试覆盖 13 个合法 pair 成功及其余 52 个 Cartesian cross-pairs 拒绝。
+- `details_json` 必须是 JSON object，且 `details_json.kind` 必须是 TEXT 并与 `subtype` 一致；subtype-specific 内部业务校验仍属于后续 details models，不在 0003 重复实现。
+- `create_fingerprint` 为 `NOT NULL`、64 字符 lowercase SHA-256 hex TEXT；`create_fingerprint_version` 是独立正整数并允许未来版本，不限制为 v1，也不保存完整 create payload 或 provider raw response。
+- Event optimistic concurrency `version` 与 `create_fingerprint_version` 是两个独立字段；Event version 默认 1 且必须为正整数。
+- `trip_id → trips(id) ON DELETE CASCADE`；`primary_place_id/origin_place_id/destination_place_id → places(id) ON DELETE RESTRICT`。删除 Trip 会删除所属 Event，删除 Event 不删除 Place，已引用 Place 不会令 canonical Event 静默消失。
+- Production required-schema validator 现在要求 `trip_events`。若 migration history 声明 `(1, 2, 3)` 但 `trip_events` 缺失，startup/migration validation fail closed，不重放 0003、不改 history 或 legacy data；fresh、populated v2→v3 和 intact v3 reopen 均通过。
+- Historical 0001-only 与 0002-only artifact tests 仍可分别停在 version 1 和 version 2；默认 production latest path 仍严格要求完整 version 3 schema。
+- Migration atomicity、failure rollback、retry/reopen、legacy preservation、FK/delete policy、JSON、fingerprint/version、timestamp、exact schema/index 和 intermediate M2 compatibility tests 全部通过。
+- Adversarial review 与 narrow closure review 最终均通过：No P0 findings、No P1 findings、No P2 findings；结论为 `PASS — M2.5-04A may proceed to full verify`。
+- Full verify passed on macOS arm64：
+  - frontend lint PASS
+  - frontend typecheck PASS
+  - frontend tests：57 passed
+  - frontend production build PASS
+  - backend lint PASS
+  - backend unit tests：430 passed
+  - backend API tests：70 passed
+  - backend integration tests：58 passed
+  - same-origin production smoke PASS
+  - All configured verification steps passed
+- Immutable migration hashes：
+  - 0001：`845bbc2466ea4746162c914ecb1b8ecd9f56eed1e0732b76f2df4c3496556c6e`
+  - 0002：`e25640c82b80a619f20e3192e4ce894072b376821eef27b95bb824df8bba75c2`
+  - 0003 final candidate：`9c98617157ce0f0c24f3251249eaedd4c88d3fd24acc85a11d5e249ac4db8c57`
+- 0001 与 0002 未修改。M2.5-04A 尚未由用户 commit；用户提交后 0003 即永久 immutable，后续 milestone 不得回改。
+- M2.5 整体仍未完成。M2.5-04A commit 前不得开始 M2.5-04B。
 
 ## M2 冻结记录
 
@@ -127,7 +153,7 @@
 
 ## 数据库与顺序
 
-- M2 基线行为未改变；M2.5-03 新增最终 `0002`，当前 production migration chain 为 `0001 → 0002`，`current_version=2`。
+- M2 基线行为未改变；M2.5-04A 新增最终 candidate `0003`，当前 production migration chain 为 `0001 → 0002 → 0003`，`current_version=3`。
 - 创建和删除使用 `BEGIN IMMEDIATE` 单事务。
 - 每次创建或删除在事务内把当天 positions 规范为连续 `0..n-1`，并仅递增一次 `days.order_version`。
 - 位置归一先移动到不碰撞的高位临时区，再写最终位置；任一步失败会回滚项目、位置和版本。
@@ -259,7 +285,7 @@
 
 ## 明确尚未实现
 
-- M2.5-04A 及后续的 TripEvent、projections、category wizard、derived time mode 和 legacy/Event 混合时间线；AMap/manual Place provider 的业务逻辑、API 和 UI 仍未实现，当前仅完成 0002 provider metadata schema。
+- M2.5-04B 及后续的 projection links/constraints、Event details models/API、category wizard、derived time mode 和 legacy/Event 混合时间线尚未实现；AMap/manual Place provider 的业务逻辑、API 和 UI 仍未实现。当前只新增尚无 production write path 的 canonical `trip_events` storage，未创建 projections，也未修改 legacy items。
 - M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
 - 跨日期移动及两日版本校验。
 - 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
@@ -269,4 +295,4 @@
 
 ## 下一次会话唯一建议任务
 
-用户在普通终端提交 M2.5-03。M2.5-03 commit 完成前不得开始 M2.5-04A；M2.5 整体尚未完成。Commit 完成后关闭当前 Codex session，再新开 Codex session，并把唯一任务限定为 `M2.5-04A — immutable 0003 TripEvent schema`。本文件不预测新的 commit hash。
+用户在普通终端提交 M2.5-04A。M2.5-04A commit 完成前不得开始 M2.5-04B；M2.5 整体尚未完成。Commit 完成后关闭当前 Codex session，再新开 Codex session，并把唯一任务限定为 `M2.5-04B — immutable 0004 projection links/constraints`。本文件不预测新的 commit hash。
