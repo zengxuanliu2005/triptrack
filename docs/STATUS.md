@@ -1,16 +1,18 @@
 # TripTrack 项目状态
 
 - 当前日期：2026-08-09
-- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 planning 已冻结于 `81abb9f`；M2.5-02 implementation、adversarial review 和 full verify 已完成，尚待用户提交
+- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 已冻结于 `81abb9f`；M2.5-02 已冻结于 `eac5fba`；M2.5-03 implementation、review closure 和 full verify 已完成，尚待用户提交
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
 - M2.5-01 planning 冻结提交：`81abb9f`
+- M2.5-02 compatibility cleanup 冻结提交：`eac5fba`
+- M2.5-03 提交前基线：`eac5fba`
 - M0 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
 - M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
 - M2 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
-- Git 状态摘要：M2.5-02 的 5 个 backend implementation/test 文件及本次 `docs/STATUS.md` closure 更新尚未提交；没有 staged 或 untracked 文件。
-- 数据文件状态：`data/travel.db` 不存在；已只读确认 `data/phone-qa.db` 存在，它是 disposable QA 数据且不属于 Git；M2.5-02 未读取或修改正式数据及 WAL/SHM sidecar。
-- 冻结合同：M0、M1、M2、`0001_core_schema.sql`、migration runner、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
+- Git 状态摘要：M2.5-03 的 5 个 implementation/migration/test/smoke 文件及本次 `docs/STATUS.md` closure 更新尚未提交；没有 staged 文件。
+- 数据文件状态：M2.5-03 migration tests、production smoke 和 full verify 均使用 disposable temporary SQLite database；未读取、连接、迁移或修改正式数据及 WAL/SHM sidecar。
+- 冻结合同：M0、M1、M2、`0001_core_schema.sql`、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
 
 ## M2.5 当前状态
 
@@ -52,19 +54,39 @@
   - backend static integration tests：58 passed
   - same-origin production smoke PASS
   - All configured verification steps passed
-- Implementation/review/verification complete；M2.5-02 尚未由用户 commit。
-- 本 milestone 没有 migration、frontend、dependency 或 production data changes；没有创建 `0002`，正式 schema 仍只有冻结的 `0001`。
-- M2.5 整体仍未完成；M2.5-02 commit 完成前禁止开始 M2.5-03。
+- Implementation/review/verification complete；M2.5-02 已由用户提交并冻结于 `eac5fba`。
+- 该 milestone 本身没有 migration、frontend、dependency 或 production data changes；它在 0002 应用前完成并冻结 explicit legacy projections。
 
-M2.5-02 当前未提交 implementation/test 文件：
+### M2.5-03 — immutable 0002 Place provider metadata migration
 
-- `backend/app/db/itinerary.py`
-- `backend/app/db/queries.py`
-- `backend/tests/api/test_days_read.py`
-- `backend/tests/api/test_itinerary_crud.py`
-- `backend/tests/unit/test_database.py`
-
-本次 closure session 只新增 `docs/STATUS.md` 变化，没有再次修改上述 5 个 backend 文件。
+- Implementation complete：新增最终 `0002_place_provider_metadata.sql`，为 Place 增加 `source_provider`、`source_ref`、`source_fetched_at` 和 `coordinate_system`，保留 legacy `amap_poi_id` 和冻结 M2 API shape。
+- 当前 production migration chain 为 `0001 → 0002`；isolated production startup 的 `current_version=2`，applied versions 为 `(1, 2)`，0002 schema 已实际存在。
+- 最终 0002 SHA-256：`e25640c82b80a619f20e3192e4ce894072b376821eef27b95bb824df8bba75c2`。0001 内容与 checksum 未修改。
+- Legacy provider backfill 对 nonblank duplicate `amap_poi_id` 按 `created_at ASC`、再按 `id` lexical ASC 确定唯一 canonical row；其他 duplicate 完整保留并降级为 manual/null authoritative identity，不删除、不合并、不改引用。
+- Provider identity 与 coordinate trust 独立；legacy review=false 的合法成对坐标保留为 `gcj02`/review=false，unreviewed、缺失或非法坐标保持 `unknown`/review=true。
+- Provider/ref INSERT 与 UPDATE trigger 拒绝非法、blank/whitespace 和 binary AMap identity；partial unique index 只约束 authoritative non-null AMap provider/ref。
+- Migration runner 建立 `ignore_check_constraints=OFF` safety invariant：正常 success/failure 保持经验证的安全连接；cleanup 无法恢复或验证时 fail closed。Primary migration failure 保持为主要异常；post-commit cleanup failure 明确要求用新连接检查真实 history。
+- Adversarial review、narrow re-review 和 final narrow closure 已关闭全部 findings：No P0、No P1、No P2；结论为 `PASS — M2.5-03 may proceed to full verify`。
+- Full verify passed：
+  - frontend lint PASS
+  - frontend typecheck PASS
+  - frontend tests：57 passed
+  - frontend production build PASS
+  - backend lint PASS
+  - backend unit tests：285 passed
+  - backend API tests：70 passed
+  - backend static integration tests：58 passed
+  - same-origin production smoke PASS
+  - All configured verification steps passed
+- Production smoke 首次因 stale `migration_status.current_version == 1` expectation 失败；isolated production audit 证明实际 version 2 与 0002 schema 正常，最小更新 expectation 为 2 后 targeted smoke 和完整 verify 均通过。
+- M2.5-03 implementation/review/verification complete，但尚未由用户 commit；0002 在本次提交后即永久 immutable，不得由后续 milestone 回改。
+- 当前未提交 M2.5-03 文件：
+  - `backend/app/db/migrations.py`
+  - `backend/migrations/0002_place_provider_metadata.sql`
+  - `backend/tests/unit/test_migrations.py`
+  - `backend/tests/unit/test_place_provider_migration.py`
+  - `scripts/smoke_production.py`
+- M2.5 整体仍未完成；M2.5-03 commit 完成前禁止开始 M2.5-04A。
 
 ## M2 冻结记录
 
@@ -105,7 +127,7 @@ M2.5-02 当前未提交 implementation/test 文件：
 
 ## 数据库与顺序
 
-- 没有新增或修改 migration，当前 schema 版本仍为 `0001`。
+- M2 基线行为未改变；M2.5-03 新增最终 `0002`，当前 production migration chain 为 `0001 → 0002`，`current_version=2`。
 - 创建和删除使用 `BEGIN IMMEDIATE` 单事务。
 - 每次创建或删除在事务内把当天 positions 规范为连续 `0..n-1`，并仅递增一次 `days.order_version`。
 - 位置归一先移动到不碰撞的高位临时区，再写最终位置；任一步失败会回滚项目、位置和版本。
@@ -237,7 +259,7 @@ M2.5-02 当前未提交 implementation/test 文件：
 
 ## 明确尚未实现
 
-- M2.5-03 及后续的 TripEvent、projections、category wizard、derived time mode、AMap/manual Place provider 和 legacy/Event 混合时间线。
+- M2.5-04A 及后续的 TripEvent、projections、category wizard、derived time mode 和 legacy/Event 混合时间线；AMap/manual Place provider 的业务逻辑、API 和 UI 仍未实现，当前仅完成 0002 provider metadata schema。
 - M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
 - 跨日期移动及两日版本校验。
 - 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
@@ -247,4 +269,4 @@ M2.5-02 当前未提交 implementation/test 文件：
 
 ## 下一次会话唯一建议任务
 
-用户在普通终端提交 M2.5-02。Commit 完成后关闭当前 Codex session；随后新开 Codex session，并把唯一任务限定为 `M2.5-03`。M2.5-02 commit 完成前不得开始 M2.5-03；M2.5 整体尚未完成。本文件不预测 commit hash。
+用户在普通终端提交 M2.5-03。M2.5-03 commit 完成前不得开始 M2.5-04A；M2.5 整体尚未完成。Commit 完成后关闭当前 Codex session，再新开 Codex session，并把唯一任务限定为 `M2.5-04A — immutable 0003 TripEvent schema`。本文件不预测新的 commit hash。

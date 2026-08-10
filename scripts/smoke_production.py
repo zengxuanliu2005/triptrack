@@ -94,7 +94,7 @@ def main() -> None:
 
     with TestClient(application) as client:
         require(
-            application.state.migration_status.current_version == 1,
+            application.state.migration_status.current_version == 2,
             "the production app did not migrate its isolated database",
         )
         health = client.get("/api/health")

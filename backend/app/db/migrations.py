@@ -126,10 +126,46 @@ def _applied_migrations(
     return tuple((int(row["version"]), str(row["name"])) for row in rows)
 
 
+def _ensure_check_constraints_enforced(
+    connection: sqlite3.Connection,
+) -> None:
+    connection.execute("PRAGMA ignore_check_constraints = OFF")
+    state = connection.execute(
+        "PRAGMA ignore_check_constraints"
+    ).fetchone()
+    if state is None or int(state[0]) != 0:
+        raise sqlite3.DatabaseError(
+            "SQLite CHECK constraint enforcement could not be enabled."
+        )
+
+
 def _apply_migration(
     connection: sqlite3.Connection,
     migration: Migration,
 ) -> None:
+    try:
+        _ensure_check_constraints_enforced(connection)
+    except sqlite3.Error as error:
+        try:
+            connection.close()
+        except BaseException:
+            safety_note = (
+                "SQLite CHECK constraint safety preflight failed, and the "
+                "migration connection could not be closed; the connection "
+                "must not be reused."
+            )
+        else:
+            safety_note = (
+                "SQLite CHECK constraint safety preflight failed; the "
+                "migration connection was closed and invalidated."
+            )
+        error.add_note(safety_note)
+        wrapped_error = MigrationError(
+            f"Migration {migration.version:04d} could not be applied."
+        )
+        wrapped_error.add_note(safety_note)
+        raise wrapped_error from error
+
     try:
         migration_sql = migration.path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
@@ -142,14 +178,62 @@ def _apply_migration(
         f"VALUES ({migration.version}, '{migration.name}');\n"
         "COMMIT;\n"
     )
+
+    migration_error: BaseException | None = None
+    safety_error: BaseException | None = None
+    safety_notes: list[str] = []
     try:
         connection.executescript(transaction_sql)
-    except sqlite3.Error as error:
+    except BaseException as error:
+        migration_error = error
         if connection.in_transaction:
-            connection.rollback()
-        raise MigrationError(
+            try:
+                connection.rollback()
+            except BaseException:
+                error.add_note(
+                    "The failed migration transaction could not be rolled back."
+                )
+    finally:
+        try:
+            _ensure_check_constraints_enforced(connection)
+        except BaseException as error:
+            safety_error = error
+            try:
+                connection.close()
+            except BaseException:
+                safety_notes.append(
+                    "SQLite CHECK constraint safety cleanup failed, and the "
+                    "migration connection could not be closed; the connection "
+                    "must not be reused."
+                )
+            else:
+                safety_notes.append(
+                    "SQLite CHECK constraint safety cleanup failed; the "
+                    "migration connection was closed and invalidated."
+                )
+            if migration_error is not None:
+                for note in safety_notes:
+                    migration_error.add_note(note)
+
+    if migration_error is not None:
+        if not isinstance(migration_error, sqlite3.Error):
+            raise migration_error
+        wrapped_error = MigrationError(
             f"Migration {migration.version:04d} could not be applied."
-        ) from error
+        )
+        for note in safety_notes:
+            wrapped_error.add_note(note)
+        raise wrapped_error from migration_error
+
+    if safety_error is not None:
+        cleanup_error = MigrationError(
+            f"Migration {migration.version:04d} transaction completed, but "
+            "SQLite CHECK constraint safety cleanup failed. Migration history "
+            "must be inspected using a new connection."
+        )
+        for note in safety_notes:
+            cleanup_error.add_note(note)
+        raise cleanup_error from safety_error
 
 
 def _validate_required_schema(connection: sqlite3.Connection) -> None:

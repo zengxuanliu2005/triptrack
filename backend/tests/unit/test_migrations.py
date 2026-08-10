@@ -57,9 +57,9 @@ def test_migration_applies_the_core_schema_to_an_empty_database(
 
     result = migrate_database(database_path, require_temporary=True)
 
-    assert result.current_version == 1
-    assert result.latest_version == 1
-    assert result.applied_versions == (1,)
+    assert result.current_version == 2
+    assert result.latest_version == 2
+    assert result.applied_versions == (1, 2)
     assert _table_names(database_path) == EXPECTED_TABLES
     assert FUTURE_TABLES.isdisjoint(_table_names(database_path))
 
@@ -149,22 +149,28 @@ def test_migration_status_is_queryable_and_timestamped_in_utc(
     status = get_migration_status(migrated_database)
 
     with existing_database_connection(migrated_database) as connection:
-        row = connection.execute(
+        rows = connection.execute(
             """
             SELECT version, name, applied_at
             FROM schema_migrations
+            ORDER BY version
             """
-        ).fetchone()
+        ).fetchall()
 
-    assert status.current_version == status.latest_version == 1
-    assert status.applied_versions == (1,)
-    assert row is not None
-    assert row["version"] == 1
-    assert row["name"] == "core_schema"
-    applied_at = datetime.fromisoformat(
-        str(row["applied_at"]).replace("Z", "+00:00")
-    )
-    assert applied_at.utcoffset() is not None
+    assert status.current_version == status.latest_version == 2
+    assert status.applied_versions == (1, 2)
+    assert [
+        (row["version"], row["name"])
+        for row in rows
+    ] == [
+        (1, "core_schema"),
+        (2, "place_provider_metadata"),
+    ]
+    for row in rows:
+        applied_at = datetime.fromisoformat(
+            str(row["applied_at"]).replace("Z", "+00:00")
+        )
+        assert applied_at.utcoffset() is not None
 
 
 def test_migration_status_does_not_create_a_missing_database(
@@ -183,14 +189,16 @@ def test_repeated_migration_does_not_reapply_schema(
     migrated_database: Path,
 ) -> None:
     with existing_database_connection(migrated_database) as connection:
-        first_record = tuple(
-            connection.execute(
+        first_records = [
+            tuple(row)
+            for row in connection.execute(
                 """
                 SELECT version, name, applied_at
                 FROM schema_migrations
+                ORDER BY version
                 """
-            ).fetchone()
-        )
+            ).fetchall()
+        ]
 
     result = migrate_database(
         migrated_database,
@@ -205,9 +213,8 @@ def test_repeated_migration_does_not_reapply_schema(
             """
         ).fetchall()
 
-    assert result.applied_versions == (1,)
-    assert len(records) == 1
-    assert tuple(records[0]) == first_record
+    assert result.applied_versions == (1, 2)
+    assert [tuple(row) for row in records] == first_records
 
 
 def test_claimed_version_without_core_tables_fails_schema_validation(
@@ -223,11 +230,15 @@ def test_claimed_version_without_core_tables_fails_schema_validation(
             )
             """
         )
-        connection.execute(
+        connection.executemany(
             """
             INSERT INTO schema_migrations (version, name, applied_at)
-            VALUES (1, 'core_schema', '2026-07-30T12:00:00.000Z')
-            """
+            VALUES (?, ?, '2026-07-30T12:00:00.000Z')
+            """,
+            [
+                (1, "core_schema"),
+                (2, "place_provider_metadata"),
+            ],
         )
 
     with pytest.raises(MigrationError, match="required core tables"):
