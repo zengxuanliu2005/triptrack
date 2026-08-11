@@ -219,17 +219,32 @@ M11 seed 另行验证相同受管种子重复执行的幂等性；该合同与 J
 
 ### Event models
 
-- `PRODUCT_SPEC.md` 的唯一 category/subtype 字段矩阵是 fixtures、requiredness 和值语义的参数源；本测试计划不维护第二套字段定义。
-- Transport 的 flight/train/ferry、lodging/lodging、全部 activity、全部 dining 和 other/other 都有最小合法手工数据 fixture；每个 subtype 的全部选填字段可规范化往返。
-- Canonical title 按 PRODUCT_SPEC 映射：transport 使用 origin → destination，lodging/activity/dining 的 `name` 规范化为唯一 `title`，other 使用输入 `title`；持久化和往返不得出现可独立漂移的第二份 name/title、price、日期时间、地点或 reservation 事实。
-- 额外字段被拒绝，category/subtype/details kind 不匹配被拒绝。
-- `price_amount` 不使用 float，必须是非负十进制；与 currency 缺一或非法值被拒绝。
-- `duration_minutes` 使用正整数并覆盖 0、负数和非整数边界。
-- `reservation_status` 只接受 `not_required`、`not_reserved`、`confirmed`。
-- 日期、时间、跨午夜和 IANA timezone 的合法与非法组合。
-- Lodging chronology 以当地 wall-clock datetime 在后端验证：同日 checkout 严格更晚可用，相等或更早拒绝；次日/多日可用；checkout date 较早拒绝；direct API 与 update 都不能依赖 frontend 校验。
-- Persisted Event 的 category/subtype 不可变：create DTO 接受冻结枚举，update DTO 不接受类型变化或只接受与 persisted 完全相同的值；普通 edit DTO 不把 fingerprint/version 暴露为可写字段。
-- 后端推导 `time_mode` 的完整真值表：transport/lodging 为 `fixed`；activity/dining 只有 `reservation_status=confirmed` 且有明确时间时为 `fixed`；activity/dining/other 有时间但非硬预约时为 `suggested`；无时间为 `flexible`。Event API 不接受用户提供值。
+#### 05A Common Event contract tests
+
+- Exact category/subtype pair matrix：覆盖全部 13 个合法 pair，并拒绝所有 category/subtype cross-pair、大小写变体、前后 whitespace 和未知值，不做 silent normalization。
+- Common Create 只接受 `id`、`trip_id`、`category`、`subtype`、`notes`、`price_amount`、`currency`、`primary_place_id`、`origin_place_id`、`destination_place_id`；前四项缺失即拒绝，其余 optional nullable，omitted/explicit null 均覆盖。逐项证明 `title`、`details`、`details_json`、`details_schema_version`、`version`、`create_fingerprint`、`create_fingerprint_version`、timestamps、`time_mode`、subtype-specific fields、provider raw fields 和 typo fields 因 `extra="forbid"` 被拒绝。
+- Common Update 是 full replacement common state：`notes`、`price_amount`、`currency` 和三个 Place IDs 六个 nullable fields 均须显式出现，`null` 可清除；遗漏任一字段拒绝。逐项证明 `id`、`trip_id`、`category`、`subtype`、`title`、`details`、`details_json`、`details_schema_version`、persisted `version`、fingerprint metadata、timestamps、`time_mode` 与 subtype-specific fields 被拒绝。独立 concurrency precondition 使用 `expected_version`，不把 persisted `version` 当作 writable state。
+- Common Persisted/Read 只接受 explicit common relational projection：`id`、`trip_id`、`category`、`subtype`、`title`、`notes`、`price_amount`、`currency`、三个 Place IDs、`details_schema_version`、`version`、`create_fingerprint`、`create_fingerprint_version`、`created_at`、`updated_at`；不接受 raw `SELECT *` extra columns 或 `details_json`。
+- Persisted `details_schema_version`、`version`、`create_fingerprint_version` 分别覆盖 1 与大于 1 的 positive integer，并拒绝 0、negative、bool 和 non-integer；details schema version 不得被实现为 `Literal[1]`。`create_fingerprint` 只接受 exact lowercase 64-character SHA-256 hex，拒绝 uppercase、非 hex、长度不足/超出。
+- UUID fields 覆盖标准 parser 可接受的合法 textual variants、canonical string serialization 与 malformed rejection；不要求输入文本预先为 lowercase canonical spelling，也不查询 FK existence。
+- `price_amount`/`currency` 覆盖 both-null、both-non-null、任一单独存在；decimal JSON string 转为 non-negative finite decimal，zero 和不限小数位的合法值接受，JSON number/binary float、negative、NaN、Infinity 拒绝。Currency 只接受三个 ASCII uppercase letters，拒绝 lowercase、whitespace、non-ASCII 和错误长度。
+- `title` 仅在 Persisted/Read 出现；Common Create/Update 拒绝。`notes` Create/Update/Persisted 往返时不 silent strip/lower/blank-to-NULL，且不自创 max length。
+- Shared Local Date 覆盖 ISO date 与 `date` semantic type，并明确拒绝 `datetime`。
+- Shared Local Time JSON 合法 fixtures 精确覆盖 `"00:00:00"`、`"08:30:00"`、`"12:34:56"`、`"23:59:59"`；它们解析为无 tzinfo、零 microseconds 的 `datetime.time`。
+- Shared Local Time JSON 拒绝 `"08:30"`、`"8:30:00"`、`"08:30:0"`、`"08:30:00.0"`、`"08:30:00.1"`、`"08:30:00.123"`、`"08:30:00.000000"`、`"08:30:00Z"`、`"08:30:00+08:00"`、`"08:30:00-07:00"`、空字符串、whitespace-padded strings，以及 `"24:00:00"`、`"12:60:00"`、`"12:00:60"` 等 malformed/range-invalid strings；不 trim、round、truncate、silent add/remove seconds 或做 offset normalization。
+- Shared Local Time Python semantic tests 覆盖 `time(..., microsecond=0, tzinfo=None)` PASS、非零 microseconds FAIL、aware `time` FAIL、`datetime` object FAIL；canonical JSON serialization 精确断言 `time(8, 30, 0) -> "08:30:00"` 与 `time(8, 30, 5) -> "08:30:05"`，seconds 不得省略，不输出 fractional seconds、timezone suffix 或 offset。本 05A gate 不测试 chronology、departure/arrival、check-in/out 或 reservation。
+- Timezone 使用 `ZoneInfo`，接受 `Asia/Shanghai`、`America/Los_Angeles`、`UTC`，拒绝 invalid IANA name 和 fixed-offset substitute，不 fallback UTC。
+- 所有 05A DTO 都明确证明 no `details`、no `details_json`、no subtype-specific fields、no `time_mode`；不以 `dict[str, Any]`、permissive envelope、fake union 或 whole-model `strict=True` 规避字段合同。
+
+#### 05B/05C/05D later model coverage
+
+- `PRODUCT_SPEC.md` 的唯一 category/subtype 字段矩阵是 fixtures、requiredness 和值语义的参数源；本测试计划不维护第二套 concrete details 字段定义。
+- Transport 的 flight/train/ferry、lodging/lodging、全部 activity、全部 dining 和 other/other 都有最小合法手工数据 fixture；每个 subtype 的 concrete 选填字段可规范化往返，并复用 05A common fields/primitives。
+- Canonical title 按 PRODUCT_SPEC 映射：transport 使用 origin/destination/service facts，lodging/activity/dining/other 使用各自 `name` identifying fact；title 只由后续 service 形成。持久化和往返不得出现可独立编辑的第二份 title、price、日期时间、地点或 reservation truth。
+- Concrete details 额外字段与 category/subtype/details kind mismatch 被拒绝；details 不复制 common notes、price/currency 或 Place relationships。
+- `duration_minutes` 使用正整数并覆盖 0、负数和非整数边界；`reservation_status` 只接受 `not_required`、`not_reserved`、`confirmed`。
+- 日期、时间、跨午夜和 IANA timezone 的合法与非法组合；Lodging chronology 以当地 wall-clock datetime 在后端验证：同日 checkout 严格更晚可用，相等或更早拒绝；次日/多日可用；checkout date 较早拒绝；direct API 与 update 都不能依赖 frontend 校验。
+- 后端推导 `time_mode` 的完整真值表：transport/lodging 为 `fixed`；activity/dining 只有 `reservation_status=confirmed` 且有明确时间时为 `fixed`；activity/dining/other 有时间但非硬预约时为 `suggested`；无时间为 `flexible`。Event input 不接受用户提供值。
 
 ### Projection engine
 
@@ -324,7 +339,7 @@ M11 seed 另行验证相同受管种子重复执行的幂等性；该合同与 J
 
 ### M4 Event schedule mutation concurrency contract
 
-- M4 后 generic Event update 只接受不会改变 projection Day mapping/role set 的字段。Direct PATCH把 activity date从 Day1改为Day2必须返回 `event_schedule_mutation_required`，即使 Event version当前也逐表零写入；同类 bypass覆盖 lodging/transport role-set变化。
+- M4 后 full-replacement generic Event update 只接受不会改变 projection Day mapping/role set 的字段。Direct full-replacement update 把 activity date从 Day1改为Day2必须返回 `event_schedule_mutation_required`，即使 Event version当前也逐表零写入；同类 bypass覆盖 lodging/transport role-set变化。
 - Event schedule mutation携带 `expected_event_version`、old/new union每个 affected Day恰好一份 `expected_day_versions`、updated schedule字段和服务端要求的 `projection_targets`；source==target时该 Day只提交一份。服务端计算 old/new plans并在单事务验证 Event version、current membership、exact Day set、同 Trip、roles、positions与日期语义。
 - M4 只继承 M2.5 stable identity/role/state mapping，不继承 M2.5 tail placement。验证后的 `projection_targets` 是 resulting positions 的唯一事实源：activity移入非空target Day的中部必须落在准确请求position；retained projection ID保持但position按target变化；same-day transport simple move同样支持准确中部target；lodging和其他multi-role schedule edit的每个resulting role都有明确target。若 UI 选择尾部，也必须提交显式tail target，M2.5 tail rule不得覆盖它。
 - 分别覆盖 Event version stale、source Day stale、target Day stale、另一 tab只重排任一 affected Day、stale numeric target position、source==target、缺失/额外 Day version或target和事务故障；任一失败返回结构化409且 Event、fingerprint、projections、positions和全部Day versions逐字段不变。

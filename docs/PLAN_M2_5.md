@@ -2,10 +2,12 @@
 
 ## 文档信息
 
-- 状态：Pre-review Draft；第五轮 strictly-scoped closure review 为 No P0、2 个 P1、2 个 P2、FAIL，当前 4 个 finding 的修复候选在 final closure check 通过前尚未冻结、不可提交。
-- 日期：2026-08-09。
+- 状态：已通过 planning/review gate 并冻结执行；M2.5-01 已冻结于 `81abb9f`，M2.5-02、03、04A、04B 已分别完成并提交。本次 pre-05A docs-only checkpoint 只修复冻结文档状态并冻结 05A Common Event DTO contract，05A Python implementation 尚未开始，完成后等待 adversarial docs review。
+- 日期：2026-08-10。
 - 基线分支：`iteration-1`。
-- 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`。
+- 当前代码基线：`58c5d89 feat: add immutable projection link constraints`。
+- 已完成执行单元：M2.5-02、M2.5-03、M2.5-04A、M2.5-04B。
+- 下一 implementation unit：M2.5-05A — Common Event model。
 - 需求源：`docs/PRODUCT_SPEC.md` 1.1。
 - 上层路线：`docs/PLAN_ITERATION_1.md` 与 `docs/ROADMAP.md`。
 - 适用范围：只适用于 M2.5；不得据此开始 M3 或 Iteration 1.5。
@@ -128,33 +130,168 @@ M2.5 update/reconciliation 的 position 算法冻结为以下确定序列；“p
 
 ## 5. Schema 设计边界
 
-M2.5 的当前默认设计是：
+M2.5 的冻结设计是：
 
 - `trip_events` 保存跨 subtype 共用的关系型 canonical 字段。
 - subtype-specific 字段使用带版本的 `details_json`。
 - `trip_events` 必须为不可变的 `create_fingerprint` 与正整数 `create_fingerprint_version` 提供存储位置；普通 Event edit、schedule mutation 和 projection status mutation 均不可修改。
-- Pydantic 使用 strict discriminated unions，拒绝额外字段。
+- 05A common/base DTO 不包含 details；05B/05C 的 concrete details models 存在后才组成 strict discriminated union。所有 DTO 拒绝额外字段。
 - 数据库验证 `json_valid`，并保持 details kind 与 Event subtype 一致。
 - 不保存外部 provider 原始 payload。
 - `price_amount` 使用非负十进制且不使用 float；与 currency 必须成对出现。
 - `duration_minutes` 使用正整数。
 - Legacy rows 保持 `event_id=NULL`。
 
-本文件不生成或冻结具体 SQL。精确字段、FK、index、CHECK 与 trigger 必须在 M2.5-03/04 对抗式 schema review 后确定；尚未 review 的约束不得被描述为已实现事实。
+本文件不重新生成或解释具体 SQL。M2.5-03、04A、04B 的对抗式 schema review 已完成，最终 `0002`、`0003`、`0004` 均已提交并 immutable；它们的实际字段、FK、index、CHECK 与 trigger 是 physical persistence contract，后续单元不得回改。
 
 Create fingerprint 是 versioned request canonicalization contract，不是 migration version。执行映射固定为：07C/07D 首先交付 `v1`（无 Place或 existing Place only）；11C1 实现但不启用 `v2` ProviderPlaceSelection canonicalizer，11C2 完成服务端信任链与持久化后才允许 v2 production create；11D 交付并启用 `v3` ManualPlaceDraft；M3 为新 UUID 启用含 `day_versions/projection_targets` 的 `v4`。每个新 Event 保存创建当时的版本，永不升级或重算；v2/v3/v4 都不得改变任何历史合法版本的 canonical bytes。
 
 所有 create route 必须先 minimal parse Event UUID；该阶段不执行最新版完整 DTO validation、不调用 provider、不开启 SQLite write transaction。Existing UUID 先查 stored version并使用对应历史 decoder/canonicalizer；不得先用当前最新版 DTO 拒绝旧 body。相同 digest 返回当前 Event，即使已编辑；不同 digest 返回 `idempotency_mismatch`。两者都必须零 provider HTTP、零 DB write。New UUID 才使用当前 create contract完整验证，并仅在该合同需要 ProviderPlaceSelection 时执行事务外 server resolution；Event update 更换 provider Place 是独立 mutation，不与 create replay 混淆。各版本输入与排除字段以 `PRODUCT_SPEC.md` 为唯一稳定来源；任何 canonicalizer 都不能从可编辑的当前 Event state 重建原始 POST。
 
-Migration 采用完整、连续且不可变的前向序列：
+Migration 采用完整、连续且不可变的前向序列；下列单元已经完成：
 
-- M2.5-03 创建最终 `0002`，仅包含 Place provider metadata、回填、索引和兼容规则。
-- M2.5-04A 创建最终 `0003`，仅包含 canonical `trip_events` 表及其自身约束。
-- M2.5-04B 创建最终 `0004`，仅包含 `itinerary_items.event_id/event_role` links 与经 review 批准的一致性约束。
+- M2.5-03 已提交最终 `0002`，仅包含 Place provider metadata、回填、索引和兼容规则。
+- M2.5-04A 已提交最终 `0003`，仅包含 canonical `trip_events` 表及其自身约束。
+- M2.5-04B 已提交最终 `0004`，仅包含 `itinerary_items.event_id/event_role` links 与经 review 批准的一致性约束。
 
-每个文件都必须在其独立 review 和测试 gate 通过后再由用户提交；一经提交，后续单元不得改写、重新解释或补写该 migration。禁止 provisional migration 和多个 commit 修改同一 migration 文件。后续 schema 变化只能使用新的 migration number。
+三个文件都已通过各自独立 review/test gate 并由用户提交；后续单元不得改写、重新解释或补写。禁止 provisional migration 和多个 commit 修改同一 migration 文件；后续 schema 变化只能使用新的 migration number。
 
-03、04A、04B 每个 migration 单元都必须验证：fresh database 的顺序执行、从前一个真实已应用版本升级、failure rollback、migration version/name 正确、此前已应用 migration 不会被重新解释或改写，以及 `0001_core_schema.sql` 内容/checksum 不变。
+03、04A、04B 已分别验证 fresh database 顺序执行、从前一个真实已应用版本升级、failure rollback、migration version/name、历史 migration immutability 与 `0001_core_schema.sql` checksum；这些结果不授权 05A 修改 migration 或创建 `0005`。
+
+### M2.5-05A Common Event DTO authoritative contract
+
+本节是 05A 的 normative implementation contract。05A 建立 reusable common/base domain DTO 和 primitive types，不是最终完整 Event API wire DTO，不注册 FastAPI route，也不定义任何 concrete subtype details model。具体 Python class name 可以在 05A 按仓库既有命名约定确定，但语义角色固定为：Common Event Create、Common Event Update、Common Event Persisted/Read、Event category/subtype types，以及 shared local date/time/timezone primitives。
+
+#### Details composition boundary
+
+- 05A Common Create、Common Update、Common Persisted/Read 均不包含 `details` 或 `details_json`。
+- 05A 不使用 `dict[str, Any]`、arbitrary JSON placeholder、permissive envelope、fake discriminated union 或 generic raw payload 代替尚不存在的 concrete details。
+- 05B 定义 flight/train/ferry/lodging concrete details；05C 定义 activity/dining/other concrete details。只有 concrete details model 存在后，后续 domain composition 才把 validated details model 经 `model_dump(mode="json")` 转为 `details_json` persistence boundary。
+- `details_json` 始终是 immutable 0003 冻结的 physical persistence representation，不是 05A client-writable arbitrary JSON，也不进入 05A internal common relational projection。
+- `notes`、`price_amount`/`currency` 与 `primary_place_id`/`origin_place_id`/`destination_place_id` 是 common relational truth，concrete details 不得复制等价字段。日期、时间、reservation 和 subtype identifying facts 由 05B/05C concrete models 定义，05A 不提前创建这些业务字段。
+
+#### `details_schema_version`
+
+- Canonical physical field 是 `trip_events.details_schema_version`，且 relational column 是唯一 version truth；`details_json` 内不得重复保存 schema version。
+- Common Create 与 Common Update client input 均不包含 `details_schema_version`。
+- 未来 05B/05C schema-v1 concrete details 由 Event service 创建时，service/internal path 写入 `details_schema_version = 1`。
+- 05A Common Persisted/Read 接受任意 positive integer `>= 1`，不得写成 `Literal[1]`，因为 immutable 0003 明确允许 future positive versions。
+- 未知 future details version 的 decode/version dispatch 属于 concrete details decoding boundary，不属于 05A。
+
+#### Category/subtype domain
+
+05A 冻结并验证 exact pair，不做 trim、case folding、alias 或其他 silent normalization：
+
+- `transport`：`flight`、`train`、`ferry`。
+- `lodging`：`lodging`。
+- `activity`：`attraction`、`check_in_spot`、`experience`。
+- `dining`：`breakfast`、`lunch`、`dinner`、`cafe`、`other_dining`。
+- `other`：`other`。
+
+Create 可写 category/subtype；Event 成功 persisted 后二者 immutable。Common Update 不包含二者。
+
+#### Common Create ownership
+
+Common Create 的 client-writable relational fields 精确为：
+
+- `id`
+- `trip_id`
+- `category`
+- `subtype`
+- `notes`
+- `price_amount`
+- `currency`
+- `primary_place_id`
+- `origin_place_id`
+- `destination_place_id`
+
+`id` 是客户端生成并在重试中复用的稳定 Event UUID；05A 只验证 UUID type，不生成或比较 fingerprint。`trip_id` 属于 Create body/domain input，因为未来 `POST /api/trip-events` 不是 trip-scoped path，Create 必须明确目标 Trip。
+
+`id`、`trip_id`、`category`、`subtype` 是 Common Create required fields；`notes`、price/currency pair 与三个 Place IDs 是 optional nullable fields，Create 中 omitted 与 explicit `null` 均表示初始 NULL。Price/currency 仍必须成对。
+
+Common Create 明确不接受：`title`、`details`、`details_json`、`details_schema_version`、`version`、`create_fingerprint`、`create_fingerprint_version`、`created_at`、`updated_at`、`time_mode`，以及任何 subtype-specific field、provider raw field、projection field 或 typo field。
+
+#### Common Update ownership and replacement semantics
+
+未来 Event update 对 editable Event state 使用 full replacement semantics，不是 PATCH-style partial mutation。05A Common Update 只表达 common mutable state，精确包含：
+
+- `notes`
+- `price_amount`
+- `currency`
+- `primary_place_id`
+- `origin_place_id`
+- `destination_place_id`
+
+上述六个 nullable fields 在 full-replacement common state object 中都必须显式出现；值为 `null` 表示 clear-to-NULL，不以 omitted 与 explicit null 表达两种含糊语义。未来 final update composition 还会要求对应 subtype 的 validated concrete details，但 05A 不定义它。
+
+Common Update 明确不接受：`id`、`trip_id`、`category`、`subtype`、`title`、`details`、`details_json`、`details_schema_version`、`version`、`create_fingerprint`、`create_fingerprint_version`、`created_at`、`updated_at`、`time_mode`，以及任何 subtype-specific field、provider raw field、projection field 或 typo field。
+
+Client 不把 persisted `version` 当作可写业务字段。未来 generic Event mutation 使用与 replacement state 分离的 concurrency precondition，名称冻结为 `expected_version`；它属于未来 mutation envelope/precondition，不是 05A Common Update state field。M4 专用 schedule mutation 已冻结的 `expected_event_version` 名称保持不变。05A 只冻结这些 type/boundary，不实现 persistence concurrency 或 API transport。
+
+#### Common Persisted/Read ownership
+
+05A Common Persisted/Read 是 internal validated common relational projection，不是 raw SQLite `SELECT *` row model。它精确包含：
+
+- `id`
+- `trip_id`
+- `category`
+- `subtype`
+- `title`
+- `notes`
+- `price_amount`
+- `currency`
+- `primary_place_id`
+- `origin_place_id`
+- `destination_place_id`
+- `details_schema_version`
+- `version`
+- `create_fingerprint`
+- `create_fingerprint_version`
+- `created_at`
+- `updated_at`
+
+它不包含 `details_json`。后续 final persisted Event model 由这些 common persisted fields 与按 `details_schema_version` 成功 decode 的 validated concrete details 组合。
+
+`version` 是 positive integer/read-only。`create_fingerprint` 必须是 exact lowercase 64-character SHA-256 hex；`create_fingerprint_version` 必须是 positive integer，二者均 read-only。05A 只验证 persisted representation，不生成、不比较 fingerprint。`created_at`/`updated_at` 为 read-only，复用当前 `TimestampedApiModel` 与 immutable 0003 的 canonical UTC contract：timezone-aware UTC、`updated_at >= created_at`，数据库文本保持 `YYYY-MM-DDTHH:MM:SS.sssZ`，不创造平行 timestamp 格式。
+
+#### Title and notes ownership
+
+- `title` 是 canonical persisted/read field，但不是 Common Create 或 Common Update client-writable field。
+- 未来 Event service 从 validated subtype-specific identifying facts 派生 title：transport 使用 origin/destination/service facts；lodging/activity/dining 使用 details 中的 `name`/business identity；other 的 05C details 必须提供足够的 user-defined identifying fact。05A 不实现 title derivation。
+- `notes` 是 Event-level common mutable business field，Create/Update 可写、Persisted 可读。05A 不做 UI normalization，不 silent strip/lower，也不把 blank 转为 NULL；没有既有全局规则时不自创 max length。
+
+#### Price/currency contract
+
+`price_amount`/`currency` 是 Event-level common truth，concrete details 不得复制等价总价字段。Create 与 Update 均允许编辑，并执行以下 pair invariant：两者同时 NULL 合法；两者同时 non-NULL 合法；只有一个 non-NULL 非法。
+
+- `price_amount` 的 Python/domain semantic type 是 `Decimal`，不是 binary float。JSON client input 必须是 decimal string；必须 finite、non-negative，zero 合法，NaN/Infinity 和 negative 非法。05A 不自创货币最大小数位限制。
+- `currency` 必须精确匹配三个 ASCII uppercase letters，例如 `CNY`、`USD`、`JPY`；lowercase、前后 whitespace、非 ASCII 或长度错误均非法。05A 不维护 ISO 4217 在线或静态完整 registry。
+- Immutable 0003 的 physical representation 保持不变；05A 不实现 persistence formatting。
+
+#### Place relationship boundary
+
+`primary_place_id`、`origin_place_id`、`destination_place_id` 是 nullable common relational Place fields，Create/Update 可写、Persisted 可读。05A 只验证 identifier type，不查询数据库、不要求 Place 已存在、不创建 Place、不调用 provider，也不执行 category-specific Place requiredness。Transport 与其他 category 应使用哪些 slot，由 05B/05C concrete validation 和后续 Event service 决定。
+
+#### UUID contract
+
+`id`、`trip_id`、`primary_place_id`、`origin_place_id`、`destination_place_id` 继续使用项目既有 Pydantic `UUID` convention。HTTP/JSON 接受标准 UUID parser 能接受的合法 textual UUID representation，序列化为 canonical UUID string；不额外要求 caller 输入预先就是 lowercase canonical spelling。Malformed UUID 拒绝；05A 不查询 FK existence。
+
+#### Shared local date/time/timezone primitives
+
+- Local Date：semantic Python type 为 `date`；JSON 为 ISO calendar date string；`datetime` 不得替代 `date`。
+- Local Time：semantic Python type 为 `datetime.time`，表达 second-precision local wall-clock time；合法 Python 值必须满足 `tzinfo is None` 且 `microsecond == 0`，aware `time`、非零 microseconds、`datetime` 或 `timedelta` 均非法。JSON input/output 的唯一 canonical lexical form 是精确 8 个字符的 `HH:MM:SS`：hour/minute/second 都为两位十进制数，范围分别为 `00..23`/`00..59`/`00..59`，seconds 不得省略。`HH:MM`、未按两位补零、fractional seconds、`Z`/数字 offset、空字符串、whitespace-padded 或超范围字符串均 validation FAIL。该边界不依赖 Pydantic 默认 `time` coercion；不 trim、不 silent add/remove seconds、不 round/truncate fractional seconds、不做 timezone conversion 或 offset normalization。Accepted Local Time 经 `model_dump(mode="json")` 必须始终输出 `HH:MM:SS`。这只冻结 Local Time field 自身的 domain JSON shape，不冻结 fingerprint 的 object key order、whitespace、separators 或整个 payload byte encoding。
+- Timezone：string IANA timezone name，使用 Python stdlib `zoneinfo.ZoneInfo` 验证；不得用 regex 伪验证，不接受 fixed-offset string 作为 IANA substitute，不猜测 timezone，也不 silent fallback UTC。`Asia/Shanghai`、`America/Los_Angeles`、`UTC` 是有效示例。
+
+这些 primitives 供 05B/05C concrete fields 复用。05A 只定义 primitive，不决定具体 Local Time field 的 requiredness、nullability 或 business meaning，也不创建 `departure_date`、`arrival_date`、`check_in_date`、reservation time 或其他 subtype schedule field。05B/05C 定义具体字段，related chronology、timezone pairing 与 projection semantics 分别属于 05B/05C/05D 及后续 projection integration，不属于 05A。
+
+Local Time 继续使用秒精度，是为了与已冻结的 M2 `ItineraryItem` 及 immutable 0001 projection persistence 的 `HH:MM:SS` 表示保持一致；M2.5 Event details 未来会产生 projections，因此不引入 rounding、truncation、precision loss 或第二套 canonical time representation。该选择不修改 legacy M2 contract，只使新 Event domain 与已有 frozen projection precision 对齐。
+
+#### Strict/extra policy and unit boundary
+
+- 所有 05A DTO 使用 `extra="forbid"`。客户端不能塞入 `time_mode`、`details`/`details_json`、fingerprint、DB timestamps、subtype-specific fields、raw provider fields 或 typo fields。
+- 不对整个 Pydantic model 机械使用 `strict=True`，以免破坏正常 JSON UUID/date/decimal-string parsing；按本合同执行 field-level strictness。Local Time JSON input 必须在 field boundary 显式锁定为 exact `HH:MM:SS`，不能把 Pydantic 默认 `time` coercion 当作接受格式的事实源；这不改变其他字段已冻结的 coercion policy。
+- 05A 只实现 common models、category/subtype pair validation 和 shared primitives，不实现 concrete details、chronology、reservation、title derivation、projection `time_mode` derivation、projection engine、DB writer、fingerprint generation/comparison 或 API。
+- 冻结 decomposition 保持 `05A → 05B → 05C → 05D`，不得合并。05A implementation 完成、review、verify 并由用户 commit 后，唯一下一 implementation unit 是 05B。
 
 ## 6. 微里程碑总览
 
@@ -164,7 +301,7 @@ Migration 采用完整、连续且不可变的前向序列：
 | M2.5-02 | `SELECT *` 兼容清理 | 02 |
 | M2.5-03 | `0002` Place provider schema | 03 |
 | M2.5-04 | `0003` TripEvent table 与 `0004` projection links | 04A、04B |
-| M2.5-05 | Event details models | 05A、05B、05C、05D |
+| M2.5-05 | Event common/details/time models | 05A、05B、05C、05D |
 | M2.5-06 | 纯 projection generation engine | 06 |
 | M2.5-07 | Legacy guard、preview、create service 与安全 route exposure | 07A、07B、07C、07D |
 | M2.5-08 | Event update/delete API | 08A、08B |
@@ -244,14 +381,14 @@ Migration 采用完整、连续且不可变的前向序列：
 
 ### M2.5-05A：Common Event model
 
-- **Unique goal**：建立 Event 共用 DTO、category/subtype discriminator 和 details schema version。
+- **Unique goal**：严格按本计划“05A Common Event DTO authoritative contract”建立 reusable common/base domain DTO、category/subtype pair types 与 shared local date/time/timezone primitives。
 - **Prerequisites**：04B 已提交，`0002`—`0004` 均已冻结且不可改写。
-- **Scope**：Event identity、category/subtype/title、地点关系、日期/时间/时区共用类型及严格额外字段策略；create DTO 包含 category/subtype，普通 update DTO 不把它们作为可编辑字段，internal persisted model 能读取只读 fingerprint metadata。
-- **Explicit non-scope**：不加入所有 subtype 详情，不接数据库写入或 API。
+- **Scope**：Common Create/Update/Persisted ownership、exact category/subtype matrix、derived/read-only title boundary、Event notes、price/currency pair、nullable Place IDs、positive details schema version/read-only version/fingerprint/timestamps、UUID policy、shared primitives 与 field-level strict/`extra="forbid"` policy。Update common state 是 full replacement，独立 concurrency precondition 名称为 `expected_version`。
+- **Explicit non-scope**：不加入 `details`/`details_json`、concrete subtype details、title derivation、chronology、reservation、projection `time_mode` derivation、projection engine、fingerprint generation/comparison、数据库写入或 API；不修改 0001—0004，不创建 0005。
 - **Expected files**：`backend/app/models/events.py`、focused model tests。
 - **Database/API compatibility**：不注册新 route；旧模型不变。
-- **Tests**：合法/非法 discriminator、extra fields、日期时间和 timezone 基础边界；update DTO 不接受 category/subtype 变化，普通 edit DTO 不暴露 fingerprint 为可写字段。
-- **Review focus**：DTO 是否泄漏 SQL 形状；canonical 字段和 details 是否重复。
+- **Tests**：exact category/subtype pairs、all DTO extra forbid、Create/Update exact ownership、full-replacement explicit nullable fields、Persisted exact fields、positive versions、fingerprint representation、UUID、price/currency、local date/time/IANA timezone，以及所有 05A DTO 都拒绝 `time_mode`、`details`/`details_json` 和 subtype-specific fields。
+- **Review focus**：common DTO 是否泄漏 raw SQL row 或 arbitrary JSON；title/details/version/fingerprint ownership是否唯一；common relational fields 是否被 concrete details 重复；是否提前实现 05B/05C/05D。
 - **Commit gate**：模型测试与完整 verify 通过，由用户提交。
 - **Next session only task**：M2.5-05B。
 
@@ -259,11 +396,11 @@ Migration 采用完整、连续且不可变的前向序列：
 
 - **Unique goal**：只完成 flight/train/ferry/lodging 的 manual details union 与校验。
 - **Prerequisites**：05A 已提交。
-- **Scope**：逐字段实现 `PRODUCT_SPEC.md` 唯一字段矩阵中的 flight/train/ferry/lodging requiredness、值语义和交叉字段约束；lodging 必须在后端以当地 wall-clock datetime 验证 checkout 严格晚于 check-in；本计划不另定义字段集合。
+- **Scope**：逐字段实现 `PRODUCT_SPEC.md` 唯一字段矩阵中 flight/train/ferry/lodging 的 subtype-specific requiredness、值语义和交叉字段约束；复用 05A 的 notes、price/currency、Place relations 与 shared primitives，不在 details 中复制 common truth。Lodging 必须在后端以当地 wall-clock datetime 验证 checkout 严格晚于 check-in；本计划不另定义字段集合。
 - **Explicit non-scope**：无 lookup 字段来源、provider adapter、activity/dining/other、数据库 API。
 - **Expected files**：Event models 与对应 unit tests。
-- **Database/API compatibility**：无 route/schema 变化；序列化可写入冻结 details boundary。
-- **Tests**：以 PRODUCT_SPEC 字段矩阵为参数源，覆盖各 subtype 最小合法值、全部选填值、extra 字段、金额配对、日期、时区和终点校验；lodging 覆盖同日合法、同日相等/更早拒绝、次日/多日合法和 checkout date 更早拒绝。
+- **Database/API compatibility**：无 route/schema 变化；validated concrete model 可由后续 composition 经 `model_dump(mode="json")` 进入冻结 `details_json` persistence boundary。
+- **Tests**：以 PRODUCT_SPEC 字段矩阵为参数源，覆盖各 subtype 最小合法值、全部 subtype-specific 选填值、extra 字段、日期、时区和终点校验；lodging 覆盖同日合法、同日相等/更早拒绝、次日/多日合法和 checkout date 更早拒绝。Common price/currency、Place、UUID 和 notes ownership 沿用 05A tests，不在 details 重复定义。
 - **Review focus**：是否暗含自动 provider；nullable 字段是否削弱手工完整性。
 - **Commit gate**：全 subtype fixtures 可纯手工构造且 review 通过，由用户提交。
 - **Next session only task**：M2.5-05C。
@@ -272,11 +409,11 @@ Migration 采用完整、连续且不可变的前向序列：
 
 - **Unique goal**：只完成 activity/dining/other details union 与校验。
 - **Prerequisites**：05B 已提交。
-- **Scope**：逐字段实现 `PRODUCT_SPEC.md` 唯一字段矩阵中的 activity/dining/other requiredness、值语义和交叉字段约束；本计划不另定义字段集合。
+- **Scope**：逐字段实现 `PRODUCT_SPEC.md` 唯一字段矩阵中 activity/dining/other 的 subtype-specific requiredness、值语义和交叉字段约束；other 提供 `name` identifying fact 供后续 service 派生 title。复用 05A 的 notes、price/currency、Place relations 与 shared primitives，不在 details 中复制 common truth；本计划不另定义字段集合。
 - **Explicit non-scope**：不实现 UI、projection、数据库 API 或每日 notes。
 - **Expected files**：Event models 与对应 unit tests。
-- **Database/API compatibility**：无 route/schema 变化；Event notes 与 DayNote 明确分开。
-- **Tests**：以 PRODUCT_SPEC 字段矩阵为参数源，覆盖每个 subtype 最小合法值、全部选填值、extra 字段、非负十进制金额配对和正整数 duration 边界。
+- **Database/API compatibility**：无 route/schema 变化；Event notes 与 DayNote 明确分开；validated concrete model 只通过后续 composition 进入 `details_json` persistence boundary。
+- **Tests**：以 PRODUCT_SPEC 字段矩阵为参数源，覆盖每个 subtype 最小合法值、全部 subtype-specific 选填值、extra 字段、other identifying fact 和正整数 duration 边界。Common price/currency、Place、UUID 和 notes ownership 沿用 05A tests，不在 details 重复定义。
 - **Review focus**：Event notes 是否误扩展为 M8；subtype 间字段是否错误复用。
 - **Commit gate**：模型矩阵全部通过，review 无 finding，由用户提交。
 - **Next session only task**：M2.5-05D。
@@ -363,13 +500,13 @@ Migration 采用完整、连续且不可变的前向序列：
 
 ### M2.5-08A：Event update 与 projection reconciliation
 
-- **Unique goal**：按 expected Event version 原子更新 Event，并按稳定 identity policy 协调旧/新 projections。
+- **Unique goal**：按独立 `expected_version` concurrency precondition 原子 full-replacement 更新 Event，并按稳定 identity policy 协调旧/新 projections。
 - **Prerequisites**：07D 已提交；projection identity、未来状态保护与 reconciliation 算法已 review。
-- **Scope**：只允许 persisted category/subtype 内部编辑。Transport在同一subtype内因日期变化产生`single ↔ departure + arrival`，按既有稳定ID映射处理；lodging始终保持check-in/check-out IDs；activity/dining/other始终保持single ID。Schedule-changing update接受expected Event version与old/new Day union的exact expected Day versions，并严格执行全局冻结position算法：snapshot；移除 leaving projections；same identity/same Day 按 survivors 保持相对顺序并确定性压缩；retained ID跨Day或new ID/role尾部追加；多role同Day deterministic tail block；lodging inversion例外把两个IDs一起形成`check_in → check_out` tail block。Category/subtype变化返回本单元冻结的结构化immutable error且零写入。
+- **Scope**：Event update 使用 full replacement semantics，不是 PATCH-style partial mutation；replacement state 与独立 `expected_version` concurrency precondition 分离。只允许 persisted category/subtype 内部编辑，client 不直接写 title。Transport在同一subtype内因日期变化产生`single ↔ departure + arrival`，按既有稳定ID映射处理；lodging始终保持check-in/check-out IDs；activity/dining/other始终保持single ID。Schedule-changing update还接受old/new Day union的exact expected Day versions，并严格执行全局冻结position算法：snapshot；移除 leaving projections；same identity/same Day 按 survivors 保持相对顺序并确定性压缩；retained ID跨Day或new ID/role尾部追加；多role同Day deterministic tail block；lodging inversion例外把两个IDs一起形成`check_in → check_out` tail block。Category/subtype变化或任何其他 immutable/service-owned field输入返回本单元冻结的结构化错误且零写入。
 - **Explicit non-scope**：不实现任何 category/subtype 转换、Event 删除、任意 position、M4 手工跨日 UI，也不以删光重建或隐式 delete+create 作为 reconciliation。
 - **Expected files**：Event update DB/API、reconciliation helpers、fault/concurrency tests。
 - **Database/API compatibility**：legacy update 不变；旧 Event version 返回结构化 conflict；multi-role projections 仍不可单独编辑。
-- **Tests**：category/subtype change均被拒绝且逐表零写入；同subtype普通编辑；lodging direct API invalid chronology及invalid update零写入；同一transport subtype role-set ID mapping；`check_in@0, check_out@1` 中 check-in 离开后 check-out ID保留且压缩为position 0；`unrelated@0, retained@1, leaving@2` 的survivors顺序与连续位置；leaving item位于retained前方时retained numeric position可减少但相对顺序不变；retained ID跨Day尾部追加；new ID/role尾部追加；多个进入roles deterministic block；retained lodging role+entering role发生semantic inversion时两者尾部block repair；多个unrelated survivors相对顺序不变；最终positions连续；每个实际变化Day一次增版、未变化Day不增版；Event/任一Day version conflict逐字段零写入；事务故障；future projection state默认拒绝/显式确认；Event edit不改变fingerprint/version。
+- **Tests**：full replacement 拒绝 omitted mutable state 并区分 explicit null clear；category/subtype/title及其他 immutable/service-owned fields均被拒绝且逐表零写入；同subtype普通编辑；lodging direct API invalid chronology及invalid update零写入；同一transport subtype role-set ID mapping；`check_in@0, check_out@1` 中 check-in 离开后 check-out ID保留且压缩为position 0；`unrelated@0, retained@1, leaving@2` 的survivors顺序与连续位置；leaving item位于retained前方时retained numeric position可减少但相对顺序不变；retained ID跨Day尾部追加；new ID/role尾部追加；多个进入roles deterministic block；retained lodging role+entering role发生semantic inversion时两者尾部block repair；多个unrelated survivors相对顺序不变；最终positions连续；每个实际变化Day一次增版、未变化Day不增版；Event/任一Day version conflict逐字段零写入；事务故障；future projection state默认拒绝/显式确认；Event edit不改变fingerprint/version。
 - **Review focus**：immutable error；edit DTO 类型旁路；stable identity/state safety；是否错误保留旧 numeric position；stable relative ordering与deterministic compaction；lodging semantic order；unaffected relative order；exact Day version set与每 Day至多一次增版；canonical details/projection漂移。
 - **Commit gate**：全部 identity/position/role-order/version矩阵、future-state conflict和故障注入通过，由用户提交。
 - **Next session only task**：M2.5-08B。

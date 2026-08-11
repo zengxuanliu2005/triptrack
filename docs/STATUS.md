@@ -1,21 +1,22 @@
 # TripTrack 项目状态
 
 - 当前日期：2026-08-10
-- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5-01 已冻结于 `81abb9f`；M2.5-02 已冻结于 `eac5fba`；M2.5-03 已冻结于 `5f9dc5d`；M2.5-04A 已冻结于 `f2457e9`；M2.5-04B implementation、adversarial review、P2 regression closure、narrow re-review 和 full verify 已完成，尚待用户提交
+- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5 planning/review gate 已冻结于 `81abb9f`；M2.5-02、03、04A、04B 已完成并提交。当前是 pre-05A docs-only contract repair，05A implementation 尚未开始
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
 - M2.5-01 planning 冻结提交：`81abb9f`
 - M2.5-02 compatibility cleanup 冻结提交：`eac5fba`
 - M2.5-03 Place provider metadata 冻结提交：`5f9dc5d`
 - M2.5-04A TripEvent schema 冻结提交：`f2457e9 feat: add immutable TripEvent schema migration`
-- 当前 local HEAD 与 `origin/iteration-1`：`f2457e985adad34e970ff858e9bec422919f63d5`
-- M2.5-04B 提交前基线：`f2457e985adad34e970ff858e9bec422919f63d5`
+- M2.5-04B projection links 冻结提交：`58c5d89 feat: add immutable projection link constraints`
+- 当前 local HEAD 与 `origin/iteration-1`：`58c5d89fc874ab23b70b63bf2a69a61a6679e780`
+- 本 docs-only checkpoint 基线：`58c5d89fc874ab23b70b63bf2a69a61a6679e780`
 - M0 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
 - M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
 - M2 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
-- Git 状态摘要：M2.5-04B 的 7 个 implementation/migration/test/smoke 文件及本次 `docs/STATUS.md` closure 更新尚未提交；`0004_projection_links.sql` 与 dedicated 0004 test 尚为 untracked，没有 staged 文件。
-- 数据文件状态：M2.5-04B migration/schema tests、production smoke 和 full verify 均使用 disposable temporary SQLite database；未读取、连接、迁移或修改 production/QA 数据及 WAL/SHM sidecar。
-- 冻结合同：M0、M1、M2、`0001_core_schema.sql`、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
+- Git 状态摘要：本 docs-only checkpoint 只修改 `docs/PRODUCT_SPEC.md`、`docs/PLAN_M2_5.md`、`docs/PLAN_ITERATION_1.md`、`docs/DECISIONS.md`、`docs/TEST_PLAN.md`、`docs/STATUS.md`；没有 staged 文件，没有 backend/frontend/scripts/dependency/lock/data 变化。
+- 数据文件状态：本 checkpoint 未读取、连接、迁移或修改 production/QA 数据及 WAL/SHM sidecar；未接触 `data/`。
+- 冻结合同：M0、M1、M2、immutable `0001`—`0004`、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
 
 ## M2.5 当前状态
 
@@ -88,7 +89,7 @@
 
 - Implementation complete：最终 `0003_trip_events.sql` 建立 18 列 `trip_events` canonical business entity storage；已由用户提交为 `f2457e9 feat: add immutable TripEvent schema migration`，并 push 到 `origin/iteration-1`。
 - 04A gate 的 migration chain 为 `0001 → 0002 → 0003`、version `3`；04B 已在此基础上把 production current version 推进到 `4`。
-- `TripEvent` 是新结构化旅行事项的 canonical business entity；`ItineraryItem` 是未来 daily timeline projection。04A 提交时尚无 projection links 或 production Event writer；links 现由独立 04B candidate `0004` 提供。
+- `TripEvent` 是新结构化旅行事项的 canonical business entity；`ItineraryItem` 是未来 daily timeline projection。04A 提交时尚无 projection links 或 production Event writer；projection links 现已由独立 04B immutable `0004` 提供，production Event writer 仍不存在。
 - Frozen category/subtype pair matrix 由 table-level DB `CHECK` 强制：transport 对应 flight/train/ferry，lodging 对应 lodging，activity 对应 attraction/check_in_spot/experience，dining 对应 breakfast/lunch/dinner/cafe/other_dining，other 对应 other。测试覆盖 13 个合法 pair 成功及其余 52 个 Cartesian cross-pairs 拒绝。
 - `details_json` 必须是 JSON object，且 `details_json.kind` 必须是 TEXT 并与 `subtype` 一致；subtype-specific 内部业务校验仍属于后续 details models，不在 0003 重复实现。
 - `create_fingerprint` 为 `NOT NULL`、64 字符 lowercase SHA-256 hex TEXT；`create_fingerprint_version` 是独立正整数并允许未来版本，不限制为 v1，也不保存完整 create payload 或 provider raw response。
@@ -117,7 +118,7 @@
 
 ### M2.5-04B — immutable 0004 projection links / constraints
 
-- Implementation complete：新增 final candidate `0004_projection_links.sql`，只扩展现有 `itinerary_items` 的持久化 projection links 与数据库完整性约束；没有创建任何 production Event、projection 或 writer，也没有推断或转换 legacy item。
+- Completed and committed：最终 `0004_projection_links.sql` 已由用户提交为 `58c5d89 feat: add immutable projection link constraints`，只扩展现有 `itinerary_items` 的持久化 projection links 与数据库完整性约束；没有创建任何 production Event、projection 或 writer，也没有推断或转换 legacy item。
 - Current production migration chain 为 `0001 → 0002 → 0003 → 0004`，current version 为 `4`，正常 history 为 `(1, 2, 3, 4)`。
 - `event_id` 的 physical definition 为 nullable `TEXT DEFAULT NULL`，引用 `trip_events(id)`，使用 `ON DELETE CASCADE`；删除 Event 会删除其全部 linked projections，不会把它们 `SET NULL` 后伪装成 legacy row，也不会删除 Place。
 - `event_role` 的 physical definition 为 nullable `TEXT DEFAULT NULL`，仅允许以下 canonical role：
@@ -186,9 +187,21 @@
   - 0001 immutable：`845bbc2466ea4746162c914ecb1b8ecd9f56eed1e0732b76f2df4c3496556c6e`
   - 0002 immutable：`e25640c82b80a619f20e3192e4ce894072b376821eef27b95bb824df8bba75c2`
   - 0003 immutable：`9c98617157ce0f0c24f3251249eaedd4c88d3fd24acc85a11d5e249ac4db8c57`
-  - 0004 final candidate：`c9e06d5c8fc936ebed9483ec825c17229cfcb08625cdf2d420f49b30f8af2a36`
-- 0004 尚未由用户 commit，因此当前仍是 final candidate；用户提交后 0004 正式 immutable，后续 milestone 不得回改。
+  - 0004 immutable：`c9e06d5c8fc936ebed9483ec825c17229cfcb08625cdf2d420f49b30f8af2a36`
+- 0004 已随 `58c5d89` 正式 immutable，后续 milestone 不得回改、重新解释或补写。
 - 04B 没有实现 Event Pydantic/details domain、Event API、projection engine、projection reconciliation、complete role-set state machine、`event_managed` legacy API guard、frontend wizard、AMap provider 或 M2.5-05。
+
+### Pre-05A docs-only contract repair
+
+- 上一轮 05A preflight 发现 frozen planning docs 仍同时声称 pre-review/FAIL/不得开始代码，并且 Common Event DTO 的 details、ownership、title、schema version、price/currency、UUID 与 shared primitives 边界不足，因此按工程规则 STOP；该轮没有产生任何代码或文档变化。
+- 本 checkpoint 从 clean `iteration-1 @ 58c5d89` 开始；HEAD 与 `origin/iteration-1` 一致，四个 immutable migration hash 全部匹配。
+- 已把 M2.5 planning status 修复为真实 history：planning gate 已在 `81abb9f` 冻结，02、03、04A、04B 均已提交；下一 implementation unit 是 05A，且尚未开始。
+- 已在 `PLAN_M2_5.md` 冻结 05A Common Create/Update/Persisted exact ownership、no-details boundary、service-owned positive `details_schema_version`、derived/read-only title、Event-level notes 与 price/currency、Place/UUID、shared date/time/timezone、`extra="forbid"`、full-replacement update、read-only fingerprint 与 no-`time_mode` boundaries。
+- 冻结 decomposition 保持 `05A → 05B → 05C → 05D`。本 checkpoint 不实现 05A，也不开始 05B/05C/05D。
+- 已全文复核六份修改文档并搜索指定状态/合同术语；未发现 active planning-status、details ownership、title ownership、schema-version ownership、update semantics 或 05A/05B/05C/05D scope 冲突。D-032/D-035 保留的旧措辞只作为历史决策正文存在，已由各自状态与 D-037 的明确 supersession 标记失效。
+- Docs-only checks：`git diff --check` PASS；`git diff --name-only` 只列出六份允许文档；HEAD 与 `origin/iteration-1` 仍同为 `58c5d89fc874ab23b70b63bf2a69a61a6679e780`；0001—0004 SHA-256 复核全部匹配冻结值。
+- 本 checkpoint 只执行 docs consistency、diff scope、whitespace 与 immutable hash checks；按用户要求不运行 `./scripts/verify.sh`、frontend/backend tests 或 production build。
+- 当前 docs patch 尚未执行 Git 写操作，等待 adversarial docs review；不得把本状态解释为 05A implementation complete。
 
 ## M2 冻结记录
 
@@ -229,7 +242,7 @@
 
 ## 数据库与顺序
 
-- M2 基线行为未改变；M2.5-04A 的 immutable `0003` 与 M2.5-04B final candidate `0004` 已把当前 production migration chain 推进为 `0001 → 0002 → 0003 → 0004`，`current_version=4`。
+- M2 基线行为未改变；M2.5-04A 的 immutable `0003` 与 M2.5-04B 的 immutable `0004` 已把当前 production migration chain 推进为 `0001 → 0002 → 0003 → 0004`，`current_version=4`。
 - 创建和删除使用 `BEGIN IMMEDIATE` 单事务。
 - 每次创建或删除在事务内把当天 positions 规范为连续 `0..n-1`，并仅递增一次 `days.order_version`。
 - 位置归一先移动到不碰撞的高位临时区，再写最终位置；任一步失败会回滚项目、位置和版本。
@@ -361,7 +374,7 @@
 
 ## 明确尚未实现
 
-- M2.5-05 及后续的 Event details models/API、projection engine、complete role-set state machine、projection reconciliation、`event_managed` legacy API guard、category wizard、derived time mode 和 legacy/Event mixed timeline 尚未实现；AMap/manual Place provider 的业务逻辑、API 和 UI 仍未实现。当前只有 canonical `trip_events` storage 与 safe projection-link physical schema，没有 production Event writer，也没有实际创建 projections。
+- M2.5-05A Common Event Python models 尚未开始；05B/05C concrete details、05D derived time mode 及后续 Event API、projection engine、complete role-set state machine、projection reconciliation、`event_managed` legacy API guard、category wizard 和 legacy/Event mixed timeline 均未实现。AMap/manual Place provider 的业务逻辑、API 和 UI 仍未实现。当前只有 canonical `trip_events` storage 与 safe projection-link physical schema，没有 production Event writer，也没有实际创建 projections。
 - M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
 - 跨日期移动及两日版本校验。
 - 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
@@ -371,4 +384,4 @@
 
 ## 下一次会话唯一建议任务
 
-当前唯一下一任务是用户在普通终端提交 M2.5-04B。提交前不得开始 M2.5-05。提交完成且 working tree clean 后，M2.5-04B 才正式 complete、`0004_projection_links.sql` 才正式 immutable；随后关闭当前 Codex session，新开 Codex session，并只在用户明确指定后开始下一 micro-milestone `M2.5-05`。本文件不设计 M2.5-05 implementation details，也不预测新的 commit hash。
+当前唯一下一任务是对本 pre-05A docs-only patch 执行 adversarial docs review；本 session 到此 STOP，不开始 Python implementation。Review findings 必须在 docs-only scope 内关闭并复核，之后由用户在普通终端提交。只有该 docs contract review/commit 完成且工作区 clean 后，才能在新的 Codex session 由用户明确指定 M2.5-05A implementation；05A 完成、review、verify 并提交后，唯一下一 implementation unit 才是 05B。

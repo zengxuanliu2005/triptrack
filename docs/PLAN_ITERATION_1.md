@@ -2,10 +2,10 @@
 
 ## 文档信息
 
-- 状态：执行中；M0、M1、M2 已冻结，M2.5 pre-review draft 正在修复第五轮 strictly-scoped closure findings
+- 状态：执行中；M0、M1、M2 与 M2.5 planning/review gate 已冻结，M2.5-02、03、04A、04B 已完成并提交
 - 对应需求源：`docs/PRODUCT_SPEC.md` 1.1
-- 日期：2026-08-09
-- 当前阶段：M0、M1、M2 已完成并提交；M2.5-01 第五轮 strictly-scoped closure review 为 FAIL，当前 4 个 finding 修复后仍需 final closure check；M3 尚未开始
+- 日期：2026-08-10
+- 当前阶段：M2.5 当前代码基线为 `58c5d89 feat: add immutable projection link constraints`；下一 implementation unit 是 M2.5-05A Common Event model，05A implementation 尚未开始；M3 尚未开始
 - 适用范围：Iteration 1
 
 ## 范围摘要
@@ -50,7 +50,7 @@ M11 的 P0 种子子集只包含当时已有模型可表达的 Trip、Day、Plac
 - `Day` 保存 `order_version`。创建、删除、插入、排序和移动成功后，在同一事务中规范化受影响日期的位置并递增版本。
 - 排序写入提交完整项目 ID 序列和客户端看到的 `order_version`。服务器验证成员集合完全一致；旧版本或缺失、重复、额外 ID 返回结构化 `409`，不写入任何内容。
 - 重排时先使用不会碰撞的临时位置，再写入 `0..n-1`；任何步骤失败均回滚。
-- M2.5 的同 subtype日期变化由08A Event update按survivor相对顺序稳定压缩、incoming/new projection尾部追加的reconciliation处理；M4上线后，任何改变projection Day mapping或role set的修改统一走专用Event schedule mutation。M4只继承M2.5的stable identity/role/state-safety，不继承tail placement，最终位置只能来自经验证的`projection_targets`。Legacy item及符合资格的single Event simple move也由M4业务API处理；任何路径都不得用generic PATCH旁路版本校验，也不得先删后异步创建。
+- M2.5 的同 subtype日期变化由08A full-replacement Event update按survivor相对顺序稳定压缩、incoming/new projection尾部追加的reconciliation处理；replacement state 使用独立 `expected_version` concurrency precondition，不把 persisted `version` 当作可写字段。M4上线后，任何改变projection Day mapping或role set的修改统一走专用Event schedule mutation。M4只继承M2.5的stable identity/role/state-safety，不继承tail placement，最终位置只能来自经验证的`projection_targets`。Legacy item及符合资格的single Event simple move也由M4业务API处理；任何路径都不得用 generic non-schedule update request 旁路版本校验，也不得先删后异步创建。
 - Event 创建成功后 category/subtype 不可变；编辑只修改同一 subtype 的业务字段。需要改变类型时创建新 Event，并在明确确认后删除旧 Event，不得由 update 隐式 delete+create。
 - 新建实体使用客户端一次生成并在重试时复用的 UUID。Event create 还保存不可变、带版本的原始规范化请求 fingerprint；相同 UUID、相同历史版本原始请求即使在 Event 后续编辑后也返回当前 canonical Event，不同请求返回冲突。Create-contract v1/v2/v3/v4 的稳定边界以 `PRODUCT_SPEC.md` 为事实源；每个 Event 永远保留创建时的版本和 digest，后续 edit、move、status 或升级不得重算。Existing UUID 必须先 minimal parse/lookup，再按 stored version 使用历史 decoder，不能先用当前 DTO 拒绝旧重放。
 - SQLite 启用 `foreign_keys`、WAL 和有限 `busy_timeout`；数据库忙超过有限等待后返回可重试错误，不做无限重试。
@@ -142,7 +142,7 @@ M11 的 P0 种子子集只包含当时已有模型可表达的 Trip、Day、Plac
 ## M2.5：Manual-first TripEvent 与 AMap Place
 
 1. **目标**：在不开始 M3 排序能力的前提下，引入 manual-first `TripEvent`、daily projections、category/subtype wizard、后端推导的兼容 `time_mode`，以及 AMap 地点搜索、选择、Place 创建或复用和 manual fallback。
-2. **状态**：pre-review planning draft；唯一详细可执行计划为 `docs/PLAN_M2_5.md`。第五轮 strictly-scoped closure review 结果为 No P0、2 个 P1、2 个 P2、FAIL；当前 4 个 finding 的修复候选必须通过 final closure check 后才能冻结或提交，在此之前不得开始代码。
+2. **状态**：planning/review gate 已通过并冻结；唯一详细可执行计划为 `docs/PLAN_M2_5.md`。M2.5-01 已冻结于 `81abb9f`，02、03、04A、04B 已完成并分别提交；当前代码基线为 `58c5d89`，下一 implementation unit 为 05A，且 05A implementation 尚未开始。冻结 decomposition 继续保持 `05A → 05B → 05C → 05D`，不得合并。
 3. **前置依赖**：M2 冻结；`0001_core_schema.sql`、M1/M2 API 和 legacy item 合同保持兼容。
 4. **范围内功能**：全部 category/subtype 的手工创建、编辑和删除；Event 原子管理一个或多个 projection；同日/跨日 transport 与 lodging 投影；Place provider metadata；AMap 与 manual；legacy/Event 共存；移动端投影 review 和 Today 集成。
 5. **明确不做**：Flight/Train/Ferry 自动识别、transport provider adapter 或 lookup API、fake provider infrastructure、管理员 Dashboard、Google 请求、任意位置插入、排序、拖动、手工跨日期移动、地图、每日备注和备选池。
@@ -175,15 +175,15 @@ M11 的 P0 种子子集只包含当时已有模型可表达的 Trip、Day、Plac
 2. **P0 / P1**：P0。
 3. **前置依赖**：M3 完成，单日顺序版本和完整序列校验已验证。
 4. **范围内功能**：legacy item 的目标日期和位置选择；activity/dining/other 与 same-day transport 的 simple move；transport single↔pair、lodging 日期变化及其他 Day mapping 变化的 canonical Event schedule mutation；generic Event update 的 non-schedule 边界；源/目标及 old/new Day union 的单事务版本、成员、位置与 role 校验；重复请求、SQLite busy 和明确重试。
-5. **明确不做**：单独移动 departure、arrival、check-in 或 check-out projection；让 generic PATCH 隐式改变 Day mapping/role set；复制 Place、批量移动、自动类型转换、多用户实时协作、自动冲突合并、后台重试队列和分布式锁。
+5. **明确不做**：单独移动 departure、arrival、check-in 或 check-out projection；让 full-replacement generic non-schedule update 隐式改变 Day mapping/role set；复制 Place、批量移动、自动类型转换、多用户实时协作、自动冲突合并、后台重试队列和分布式锁。
 6. **预计修改模块或目录**：generic Event update guard、Event schedule mutation service/API、legacy/simple move API、日期/位置选择 UI、冲突提示和重试流程、并发及故障测试。
 7. **数据库变化**：不新增业务实体。Legacy move 与 Event schedule mutation 都在单事务中验证 current membership、expected versions、目标 position、同 Trip 与日期语义。Event schedule mutation 先计算 old/new projection plans及 affected Day exact set，按 M2.5 冻结的 stable identity mapping确定retained/new projection IDs，但不继承M2.5 tail placement。经验证的`projection_targets`是resulting positions的唯一事实源；服务端按targets构造最终Day sequences并连续化。每个实际发生成员或顺序变化的 Day 各递增一次 `order_version`，未变化 Day 不增版。Event create fingerprint/version 与 Place 关系不得被 move/edit 重算或复制。
-8. **API 变化**：legacy move 输入 item ID、目标 Day/position 及受影响 Day versions。M4 上线后，generic Event update 只接受不会改变 projection Day mapping 或 role set 的 title/name、notes、booking、price、reservation、same-Day time 等字段；任何 schedule-changing PATCH 返回 `event_schedule_mutation_required` 且零写入。专用 Event schedule mutation 输入 `expected_event_version`、old/new union 中每个受影响 Day 恰好一份 `expected_day_versions`、更新 schedule 字段及服务端计算要求的 `projection_targets`。服务端计算old/new plans和stable IDs，验证exact Day/version set、current membership、Trip，以及targets恰好覆盖全部resulting projections且每个Day/role/position合法，再按targets构造最终序列并验证semantic ordering；任一 conflict 返回结构化409且Event、projections、positions、Day versions全部不变。Retained ID跨Day不得被强制tail append；若用户选择目标非空Day的position 2，成功结果必须位于规范化后的position 2。尾部也必须显式提交相应target，不存在隐式fallback。任何 multi-role projection 的单独 move 仍返回 `event_managed`。
+8. **API 变化**：legacy move 输入 item ID、目标 Day/position 及受影响 Day versions。M4 上线后，full-replacement generic Event update 只接受不会改变 projection Day mapping 或 role set 的 subtype identifying facts、notes、booking、price、reservation、same-Day time 等字段；client 不直接写 canonical title。任何 schedule-changing generic update request 返回 `event_schedule_mutation_required` 且零写入。专用 Event schedule mutation 输入 `expected_event_version`、old/new union 中每个受影响 Day 恰好一份 `expected_day_versions`、更新 schedule 字段及服务端计算要求的 `projection_targets`。服务端计算old/new plans和stable IDs，验证exact Day/version set、current membership、Trip，以及targets恰好覆盖全部resulting projections且每个Day/role/position合法，再按targets构造最终序列并验证semantic ordering；任一 conflict 返回结构化409且Event、projections、positions、Day versions全部不变。Retained ID跨Day不得被强制tail append；若用户选择目标非空Day的position 2，成功结果必须位于规范化后的position 2。尾部也必须显式提交相应target，不存在隐式fallback。任何 multi-role projection 的单独 move 仍返回 `event_managed`。
 9. **前端变化**：simple move 只向 activity、dining、other 和 same-day transport 提供目标日期/位置选择，并把选定位置作为明确 target 提交；希望尾部时同样显式提交 tail target。Activity/dining/other 将 canonical date 设为目标 Day，时间和其他字段保持；same-day flight/train/ferry 必须把 departure_date 与 arrival_date 一起设为目标 Day，保留两端 local time、timezone、地点和其他字段，role 继续为 `single`。Cross-day transport、lodging 或 same-day→cross-day 使用完整 canonical Event schedule edit及全部 role targets，不显示单 projection move。提交期间禁用相同操作；409 时加载全部 affected Days 后重试。
-10. **自动测试**：legacy move；single activity移动到非空Day中间并精确落在requested position，retained projection ID保持而position按target改变；activity、dining、other 各自 Day1→Day2；same-day flight/train/ferry Day1→Day2 时两端日期同时变为 Day2、local times和其他字段不变、role仍single，并可在目标非空Day中间保留stable ID后落在requested target；只改一端日期拒绝；same-day→cross-day 必须走完整 schedule mutation；cross-day transport/lodging simple move 与任一 multi-role projection 单独 move 均拒绝。完整lodging/transport schedule edit为每个resulting role提供明确target并逐项采用；M2.5 tail policy不得覆盖任何M4 target。Direct generic PATCH 把 activity date 从 Day1 改 Day2 返回 `event_schedule_mutation_required`，即使 Event version 当前也逐表零写入。覆盖Place数量不变、连续排序、重复请求、事务故障；Event version stale、source Day stale、target Day stale、另一 tab只重排任一 affected Day、stale/invalid numeric target position、source==target、缺失/额外 Day version或 role target均零写入；刷新和重启持久化。
+10. **自动测试**：legacy move；single activity移动到非空Day中间并精确落在requested position，retained projection ID保持而position按target改变；activity、dining、other 各自 Day1→Day2；same-day flight/train/ferry Day1→Day2 时两端日期同时变为 Day2、local times和其他字段不变、role仍single，并可在目标非空Day中间保留stable ID后落在requested target；只改一端日期拒绝；same-day→cross-day 必须走完整 schedule mutation；cross-day transport/lodging simple move 与任一 multi-role projection 单独 move 均拒绝。完整lodging/transport schedule edit为每个resulting role提供明确target并逐项采用；M2.5 tail policy不得覆盖任何M4 target。Direct full-replacement generic update 把 activity date 从 Day1 改 Day2 返回 `event_schedule_mutation_required`，即使 Event version 当前也逐表零写入。覆盖Place数量不变、连续排序、重复请求、事务故障；Event version stale、source Day stale、target Day stale、另一 tab只重排任一 affected Day、stale/invalid numeric target position、source==target、缺失/额外 Day version或 role target均零写入；刷新和重启持久化。
 11. **手工测试**：移动一个有 Place 的项目和一个无地点任务；刷新两天；模拟快速双击；打开两个浏览器页制造旧版本；模拟后端失败后重试。
 12. **验证命令**：`cd backend && uv run pytest tests/unit/test_cross_day_move.py tests/api/test_move_conflicts.py tests/integration/test_move_atomicity.py`；`cd frontend && npm run test -- cross-day-move`；随后运行 `./scripts/verify.sh`。
-13. **验收标准**：目标命令和统一验证退出码为 0；generic PATCH 不可绕过 schedule contract；故障注入或任一 Event/Day version conflict 后 Event、projection、源日和目标日均保持原值；成功移动后每个projection精确采用validated target，M2.5 tail placement不参与M4结果，Place ID、create fingerprint 与 Place 总数不变，每个实际变化 Day只增版一次；same-day transport simple move 始终整体平移两端日期并保持 single；手工结果有实际记录。
+13. **验收标准**：目标命令和统一验证退出码为 0；full-replacement generic update 不可绕过 schedule contract；故障注入或任一 Event/Day version conflict 后 Event、projection、源日和目标日均保持原值；成功移动后每个projection精确采用validated target，M2.5 tail placement不参与M4结果，Place ID、create fingerprint 与 Place 总数不变，每个实际变化 Day只增版一次；same-day transport simple move 始终整体平移两端日期并保持 single；手工结果有实际记录。
 14. **风险**：generic update 与 schedule mutation 路由边界泄漏；跨多天重排产生中间碰撞；重试语义把已成功移动误当成新移动；SQLite 锁等待影响手机体验。
 15. **时间不足时的降级方案**：目标位置 UI 可先用下拉列表，不做复杂拖入另一日期；跨日事务、冲突拒绝、重复请求防护和可重试错误不可降级。
 16. **回滚方式**：撤销 M4 提交；数据 schema 不变，M3 同日能力继续可用。失败操作依赖事务自动回滚，不执行人工反向移动。
@@ -467,7 +467,7 @@ P0 最小版本只需完成 P0 检查点范围，但不能声称完整 Iteration
 
 ### 阻塞性问题
 
-- 初始计划建立时原计划文件不存在；该历史问题已经解决。当前新增阻断是 M2.5 详细计划必须通过一致性 review 后才能开始代码。
+- 初始计划建立时原计划文件不存在，该历史问题已解决；M2.5 planning/review gate 已于 `81abb9f` 通过并冻结。02—04B 已提交，当前没有“整份 M2.5 计划尚未 review、不得开始代码”的阻断；05A 仍须遵守自己的 docs contract、implementation、review、verify 和用户 commit gate。
 - P0 路径包含 M11，但完整 M11 的备选数据依赖 P1 的 M9。已拆成 M11-P0 种子检查点和 M11 完整验收，且明确前者不能宣告里程碑或 Iteration 1 完成。
 - 正式云南行程及人工核实坐标不在仓库中。M11 明确以取得输入为前置条件，禁止推断和编造。
 - 非空库导入若允许替换或合并会直接威胁生产数据。M6 锁定为空库导入，拒绝非空库。

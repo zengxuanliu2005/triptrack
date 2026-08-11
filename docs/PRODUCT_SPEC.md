@@ -5,7 +5,7 @@
 - 产品名称：TripTrack — 私人旅行行程助手
 - 文档状态：正式需求源
 - 当前版本：1.1
-- 最后更新时间：2026-08-09
+- 最后更新时间：2026-08-10
 - 当前首个使用场景：2026 年昆明与大理家庭旅行
 
 本文件是后续设计、实施和验收的需求基准。发生冲突时，应暂停实施并先澄清或修订本文件。
@@ -138,7 +138,7 @@ Provider identity 与 coordinate trust 是两个独立维度，manual identity �
 
 `TripEvent` 是结构化旅行事项的 canonical business entity，负责保存：
 
-- category、subtype 与 title。
+- category、subtype 与由服务端从 subtype-specific identifying facts 派生的 canonical title。
 - 日期、时间及时区语义。
 - 可选的起点、终点或主地点关系。
 - subtype-specific details。
@@ -162,9 +162,9 @@ Create contract 版本链固定为：
 
 Event create POST 必须先做只足以提取 Event UUID 的 minimal envelope parse；该阶段不运行最新版完整 DTO validation、不发送 provider HTTP，也不开启 SQLite write transaction。UUID 已存在时，服务端先读取 stored fingerprint version，再用该历史版本的 request decoder/canonicalizer 校验 incoming body；不得先用当前最新版 DTO 拒绝旧请求。Digest 相同则返回当前 canonical Event并标记 replay/reconciled，即使 Event 已经被编辑或应用已升级到 M3；不同则返回 `409 idempotency_mismatch`。匹配和不匹配都不得调用 AMap 或其他 provider，也不得进行数据库写入。UUID 不存在时才使用当前 create contract version 做完整验证，并在该版本需要 provider selection 时完成事务外的服务器权威解析。不得从当前 Event details 反推原始 POST、不得仅按 UUID 无条件接受，也不得修改旧 Event 的 stored fingerprint。
 
-所有新 Event 都必须包含 `category`、`subtype`、`title` 以及能生成 projection 的单日锚点或起止日期。`notes`、`price_amount` 和 `currency` 可选；`price_amount` 与 `currency` 必须同时存在或同时为空。`price_amount` 使用非负十进制表示，不使用浮点数。`duration_minutes` 若存在必须是正整数。Event `notes` 是该事项的业务备注，不是 M8 `DayNote`。
+所有新 Event 都必须包含 `category`、`subtype`、足以派生 canonical `title` 的 subtype-specific identifying facts，以及能生成 projection 的单日锚点或起止日期。客户端不直接创建或编辑 canonical `title`；服务端在 validated subtype facts 存在后派生并持久化它。`notes`、`price_amount` 和 `currency` 可选；`price_amount` 与 `currency` 必须同时存在或同时为空。`price_amount` 使用非负十进制表示，不使用浮点数；`currency` 使用三个 ASCII uppercase letters。`duration_minutes` 若存在必须是正整数。Event `notes` 是该事项的业务备注，不是 M8 `DayNote`。
 
-下方字段矩阵描述逻辑业务字段，不允许同一事实同时以共用字段和 `details_json` 两份值保存。Canonical `title` 的映射固定为：transport 由 origin → destination 生成；lodging/activity/dining 的必填 `name` 规范化为 `title`，不再保存另一份可独立漂移的名称；other 直接使用必填 `title`。Price/currency、日期时间、地点关系和 reservation 等字段也各自只有一个 canonical 值；具体放在关系型列还是 versioned `details_json`，由对应 schema session review 决定，但不得双写成两个业务事实源。
+下方字段矩阵描述逻辑业务字段，不允许同一事实同时以共用关系型字段和 `details_json` 两份值保存。Canonical `title` 的映射固定为：transport 由 origin/destination/service identifying facts 形成；lodging/activity/dining/other 的必填 `name` 是 subtype-specific identifying fact，由服务端规范化并形成 `title`，但不再保存另一份可独立编辑的 title truth。`notes`、`price_amount`/`currency` 与 primary/origin/destination Place relations 是 Event-level common truth；它们虽然按适用 subtype 列在矩阵中，但不复制进 concrete details。日期时间、reservation 等其余事实也各自只有一个 canonical 值；versioned `details_json` 只承载经 concrete details model 验证的 subtype-specific 表示，不是客户端可写的任意 JSON。
 
 ### ItineraryItem
 
@@ -238,15 +238,15 @@ Subtype 是不随界面语言变化的机器值。`reservation_status` 只允许
 
 #### `other / other`
 
-- 必填：`title`、`date`。
+- 必填：`name`、`date`。
 - 选填：`primary_place_id`、`time`、`duration_minutes`、`price_amount`、`currency`、`notes`。
-- `date` 是 projection Day anchor，不得省略。
+- `name` 是用户提供的 identifying fact，服务端据此形成 canonical `title`；`date` 是 projection Day anchor，不得省略。
 
-上述合同不包含 provider 自动查询字段。未来交通自动结果只能预填同一合同，用户始终可编辑全部字段；不保存完整 provider raw response。
+上述合同不包含 provider 自动查询字段。未来交通自动结果只能预填同一合同中允许用户提供的业务事实；canonical `title`、版本和其他 service-owned metadata 仍不可由客户端直接编辑。不保存完整 provider raw response。
 
 创建流程固定为 category → subtype → subtype-specific 手工表单 → 投影预览 → 原子保存。M2.5 是 manual-first：所有类别仅凭手工填写即可完整创建、编辑和删除。
 
-Event 一旦创建成功，其 `category` 与 `subtype` 在 M2.5 和 Iteration 1 中均不可变；即使两个 subtype 当前生成相同 role，也不支持类型转换。编辑流程固定使用已存在的 category/subtype，直接进入对应 subtype 表单、projection preview 和保存，不向用户提供类型选择。若用户需要改变类型，应创建新的正确 Event，再经明确确认删除旧 Event；系统不得把类型转换暗中实现为 delete+create。Event update 必须拒绝 category/subtype 变化且零写入，稳定错误码在 M2.5-08A API review 中从结构化 conflict 或 immutable-field validation 中冻结一种。
+Event 一旦创建成功，其 `category` 与 `subtype` 在 M2.5 和 Iteration 1 中均不可变；即使两个 subtype 当前生成相同 role，也不支持类型转换。编辑流程固定使用已存在的 category/subtype，直接进入对应 subtype 表单、projection preview 和保存，不向用户提供类型选择。未来 Event update 对可编辑 Event state 使用 full replacement semantics，不是 PATCH-style partial mutation；若用户需要改变类型，应创建新的正确 Event，再经明确确认删除旧 Event，系统不得把类型转换暗中实现为 delete+create。Event update 必须拒绝 category/subtype 变化且零写入，稳定错误码在 M2.5-08A API review 中从结构化 conflict 或 immutable-field validation 中冻结一种。
 
 M2.5 不实现 Flight、Train 或 Ferry 自动识别。只有在合法、稳定的数据 provider 经批准后，才可作为独立未来扩展分别规划；不得抓取 12306、票务网站或其他未授权网页服务。
 
@@ -319,7 +319,7 @@ M2.5 的 Event create 仍只向每个受影响 Day 尾部追加 projection。M3 
 
 M3 完整序列 reorder 除成员集合和 `order_version` 外，还必须保护同日 lodging semantic order：同一个 lodging Event 的 `check_in` 与 `check_out` 都位于该 Day 时，完整序列中的 check-in index 必须小于 check-out index；中间允许其他 item。反转请求返回结构化 `semantic_order_conflict`，不得自动交换，positions 与 Day version 零变化。
 
-M2.5 的 generic Event update 可以按上述 tail reconciliation 规则处理同 subtype 日期变化。M4 上线后，该接口演进为 non-schedule update：只允许不会改变 projection Day mapping 或 role set 的 title/name、notes、booking、price、reservation、same-Day time 等业务字段；任何会改变 Day membership、增删 Day 或改变 role set 的 generic PATCH 都返回 `event_schedule_mutation_required` 且零写入，即使 Event version 当前也不能绕过 Day version protection。
+M2.5 的 full-replacement Event update 可以按上述 tail reconciliation 规则处理同 subtype 日期变化。M4 上线后，该接口演进为 full-replacement non-schedule update：只允许不会改变 projection Day mapping 或 role set 的 subtype identifying facts、notes、booking、price、reservation、same-Day time 等业务字段；任何会改变 Day membership、增删 Day 或改变 role set 的 full-replacement generic Event update request 都返回 `event_schedule_mutation_required` 且零写入，即使 Event version 当前也不能绕过 Day version protection。
 
 M4 的 concurrency-safe Event schedule mutation 统一处理 single Event move、transport single↔pair、lodging 日期变化和其他会改变 projection Day mapping 的修改。请求携带 `expected_event_version`、old/new union 中每个受影响 Day 的精确 `expected_day_versions`、更新后的 schedule 字段，以及按服务端 old/new projection plans 要求的 `projection_targets`。M4 只继承 M2.5 的 stable projection identity、role mapping 和 state-safety 原则，不继承 M2.5 的尾部 placement policy；经验证的 `projection_targets` 是 resulting positions 的唯一事实源。服务端在单事务中计算 old/new plans、确定 retained/new IDs、验证 exact Day/version/target sets、Trip、roles、目标 positions 和 semantic ordering，再按 targets 构造并连续化最终序列。用户选择目标非空 Day 的 position 2 时，成功结果必须位于规范化后的 position 2；尾部位置也必须由客户端显式提交，不存在隐式 tail fallback。任一冲突返回结构化 409 且 Event、projections、positions 和 Day versions 全部不变；成功时每个实际变化 Day 至多增版一次。用户仍不得单独移动 multi-role projection。
 
