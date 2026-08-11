@@ -1,7 +1,7 @@
 # TripTrack 项目状态
 
-- 当前日期：2026-08-10
-- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5 planning/review gate 已冻结于 `81abb9f`；M2.5-02、03、04A、04B 已完成并提交。当前是 pre-05A docs-only contract repair，05A implementation 尚未开始
+- 当前日期：2026-08-12
+- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5 planning/review gate、02、03、04A、04B 与 pre-05A contract repair 已提交。M2.5-05A implementation、adversarial review、findings closure、narrow re-review 与 full verify 已完成，等待用户 staged audit/commit
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
 - M2.5-01 planning 冻结提交：`81abb9f`
@@ -9,13 +9,14 @@
 - M2.5-03 Place provider metadata 冻结提交：`5f9dc5d`
 - M2.5-04A TripEvent schema 冻结提交：`f2457e9 feat: add immutable TripEvent schema migration`
 - M2.5-04B projection links 冻结提交：`58c5d89 feat: add immutable projection link constraints`
-- 当前 local HEAD 与 `origin/iteration-1`：`58c5d89fc874ab23b70b63bf2a69a61a6679e780`
-- 本 docs-only checkpoint 基线：`58c5d89fc874ab23b70b63bf2a69a61a6679e780`
+- Pre-05A Common Event contract 冻结提交：`f3c20e8 docs: freeze 05A common event contract`
+- 当前 local HEAD 与 `origin/iteration-1`：`f3c20e89bfc07f9c375dbae536bc03fee4031dda`
+- M2.5-05A implementation 基线：`f3c20e89bfc07f9c375dbae536bc03fee4031dda`
 - M0 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
 - M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
 - M2 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
-- Git 状态摘要：本 docs-only checkpoint 只修改 `docs/PRODUCT_SPEC.md`、`docs/PLAN_M2_5.md`、`docs/PLAN_ITERATION_1.md`、`docs/DECISIONS.md`、`docs/TEST_PLAN.md`、`docs/STATUS.md`；没有 staged 文件，没有 backend/frontend/scripts/dependency/lock/data 变化。
-- 数据文件状态：本 checkpoint 未读取、连接、迁移或修改 production/QA 数据及 WAL/SHM sidecar；未接触 `data/`。
+- Git 状态摘要：M2.5-05A 当前工作区恰好包含 untracked `backend/app/models/events.py`、untracked `backend/tests/unit/test_event_common_models.py` 与本次 `docs/STATUS.md` 修改；没有 staged 文件，没有 migration、DB/API/frontend/scripts/dependency/lock/data 变化。
+- 数据文件状态：M2.5-05A 未读取、连接、迁移或修改 production/QA 数据及 WAL/SHM sidecar；未接触 `data/`。
 - 冻结合同：M0、M1、M2、immutable `0001`—`0004`、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
 
 ## M2.5 当前状态
@@ -195,13 +196,49 @@
 
 - 上一轮 05A preflight 发现 frozen planning docs 仍同时声称 pre-review/FAIL/不得开始代码，并且 Common Event DTO 的 details、ownership、title、schema version、price/currency、UUID 与 shared primitives 边界不足，因此按工程规则 STOP；该轮没有产生任何代码或文档变化。
 - 本 checkpoint 从 clean `iteration-1 @ 58c5d89` 开始；HEAD 与 `origin/iteration-1` 一致，四个 immutable migration hash 全部匹配。
-- 已把 M2.5 planning status 修复为真实 history：planning gate 已在 `81abb9f` 冻结，02、03、04A、04B 均已提交；下一 implementation unit 是 05A，且尚未开始。
+- 已把 M2.5 planning status 修复为真实 history：planning gate 已在 `81abb9f` 冻结，02、03、04A、04B 均已提交；该 contract repair 随后通过 adversarial review、P1 fix 与 narrow re-review，并由用户提交、push 为 `f3c20e8 docs: freeze 05A common event contract`。
 - 已在 `PLAN_M2_5.md` 冻结 05A Common Create/Update/Persisted exact ownership、no-details boundary、service-owned positive `details_schema_version`、derived/read-only title、Event-level notes 与 price/currency、Place/UUID、shared date/time/timezone、`extra="forbid"`、full-replacement update、read-only fingerprint 与 no-`time_mode` boundaries。
 - 冻结 decomposition 保持 `05A → 05B → 05C → 05D`。本 checkpoint 不实现 05A，也不开始 05B/05C/05D。
 - 已全文复核六份修改文档并搜索指定状态/合同术语；未发现 active planning-status、details ownership、title ownership、schema-version ownership、update semantics 或 05A/05B/05C/05D scope 冲突。D-032/D-035 保留的旧措辞只作为历史决策正文存在，已由各自状态与 D-037 的明确 supersession 标记失效。
 - Docs-only checks：`git diff --check` PASS；`git diff --name-only` 只列出六份允许文档；HEAD 与 `origin/iteration-1` 仍同为 `58c5d89fc874ab23b70b63bf2a69a61a6679e780`；0001—0004 SHA-256 复核全部匹配冻结值。
 - 本 checkpoint 只执行 docs consistency、diff scope、whitespace 与 immutable hash checks；按用户要求不运行 `./scripts/verify.sh`、frontend/backend tests 或 production build。
-- 当前 docs patch 尚未执行 Git 写操作，等待 adversarial docs review；不得把本状态解释为 05A implementation complete。
+- 该 docs-only checkpoint 没有实现 05A；其职责已在 `f3c20e8` 完成并冻结。后续 05A implementation 结果单独记录如下。
+
+### M2.5-05A — Common Event model
+
+- Implementation complete：新增 production model `backend/app/models/events.py` 与 focused tests `backend/tests/unit/test_event_common_models.py`；当前尚未由用户 commit。
+- Frozen common domain 已实现：
+  - `EventCategory` 精确包含 5 个 category，`EventSubtype` 精确包含 13 个 subtype，并强制 13 个合法 category/subtype pair、拒绝其余 52 个合法 token cross-pair。
+  - Common Create 精确包含 4 个 required identity/discriminator fields 与 6 个 optional nullable common fields；Common Update 精确包含且要求显式携带 6 个 nullable full-replacement fields，不是 PATCH。
+  - Common Persisted/Read 是 17-field validated common relational component；`details_schema_version`、persisted `version` 与 fingerprint version 是 strict positive integer，fingerprint 只验证 exact lowercase 64-character SHA-256 hex。
+  - 三个 common DTO 均不包含 `details`、`details_json` 或 `time_mode`，使用 `extra="forbid"`；05A 没有 concrete details、chronology、title derivation、05B/05C/05D、projection、DB writer 或 Event API 行为。
+  - `title` 仅为 Persisted read-only field，并按 immutable 0003 的 SQLite default `trim(title)` nonblank invariant 验证，不 normalization；`notes` 保持 common mutable text，不 silent strip/lower/blank-to-NULL。
+  - `price_amount` 使用 finite、non-negative `Decimal`，JSON validation schema/input 为 decimal string；`currency` 只接受三个 ASCII uppercase letters，二者必须同时 NULL 或同时 non-NULL。
+  - Event/Trip/Place identifiers 使用 strict pre-validation UUID semantic boundary，接受 standard UUID parser textual variants 与 direct UUID，输出 canonical UUID string。
+  - Shared Local Date 是 exact ISO calendar `date`；Shared Local Time 是 naive、零 microseconds、second-precision `datetime.time`，JSON input/output 固定为 `HH:MM:SS`；timezone 使用 stdlib `ZoneInfo` 验证 IANA string。
+  - Event Persisted timestamps 使用 Event-local exact `YYYY-MM-DDTHH:MM:SS.sssZ` lexical/serialization boundary，direct datetime 必须 aware、zero-offset 且无 sub-millisecond precision loss；继续保持 `updated_at >= created_at`，未修改 legacy `TimestampedApiModel`。
+- Targeted validation passed：
+  - `tests/unit/test_event_common_models.py`：489 passed。
+  - immutable 0003 + 0004 regressions：214 passed。
+  - `ruff check app/models/events.py tests/unit/test_event_common_models.py`：PASS。
+- Initial adversarial review：P0 = 0、P1 = 2、P2 = 4。
+  - P1：Persisted title 与 immutable 0003 physical contract 不一致；Event Persisted timestamp lexical/coercion/serialization 与 frozen `.sssZ` contract 不一致。
+  - P2：`price_amount` validation JSON Schema 错误声明 numeric branch；Persisted category/subtype matrix 缺少独立 regression；Persisted 17 fields 缺少逐字段 omission regression；UUID standard textual variants 缺少 durable regression。
+- 上述 6 个 findings 已在同一 05A session 内全部修复并完成 targeted verification。
+- Findings narrow re-review：P0 = 0、P1 = 0、P2 = 0；结论为 `PASS — M2.5-05A may proceed to full verify`。
+- Full verify passed on macOS arm64：
+  - frontend lint PASS
+  - frontend typecheck PASS
+  - frontend tests：4 files、57 passed
+  - frontend production build PASS（Vite 8.1.5，20 modules transformed）
+  - backend lint PASS
+  - backend unit tests：989 passed
+  - backend API tests：70 passed
+  - backend static integration tests：58 passed
+  - same-origin production smoke PASS：version consistency、frontend-ready/route boundaries、unknown API matrix、disabled Swagger OAuth redirect、built resource validation、asset/404 boundary 与 isolated temporary SQLite database 全部通过
+  - `All configured verification steps passed.`
+- M2.5-05A implementation、review、findings closure、narrow re-review 与 full verify complete；当前状态是 awaiting user staged audit/commit，不得写成已提交。
+- 只有用户提交 05A 且工作区恢复 clean baseline 后，下一 implementation unit 才是 M2.5-05B；当前不得开始 05B/05C/05D。
 
 ## M2 冻结记录
 
@@ -374,7 +411,7 @@
 
 ## 明确尚未实现
 
-- M2.5-05A Common Event Python models 尚未开始；05B/05C concrete details、05D derived time mode 及后续 Event API、projection engine、complete role-set state machine、projection reconciliation、`event_managed` legacy API guard、category wizard 和 legacy/Event mixed timeline 均未实现。AMap/manual Place provider 的业务逻辑、API 和 UI 仍未实现。当前只有 canonical `trip_events` storage 与 safe projection-link physical schema，没有 production Event writer，也没有实际创建 projections。
+- M2.5-05A Common Event Python models 已完成但尚未由用户 commit；05B/05C concrete details、05D derived time mode 及后续 Event API、projection engine、complete role-set state machine、projection reconciliation、`event_managed` legacy API guard、category wizard 和 legacy/Event mixed timeline 均未实现。AMap/manual Place provider 的业务逻辑、API 和 UI 仍未实现。当前没有 production Event writer，也没有实际创建 projections。
 - M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
 - 跨日期移动及两日版本校验。
 - 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
@@ -384,4 +421,4 @@
 
 ## 下一次会话唯一建议任务
 
-当前唯一下一任务是对本 pre-05A docs-only patch 执行 adversarial docs review；本 session 到此 STOP，不开始 Python implementation。Review findings 必须在 docs-only scope 内关闭并复核，之后由用户在普通终端提交。只有该 docs contract review/commit 完成且工作区 clean 后，才能在新的 Codex session 由用户明确指定 M2.5-05A implementation；05A 完成、review、verify 并提交后，唯一下一 implementation unit 才是 05B。
+当前唯一下一动作是用户对 M2.5-05A 的 `backend/app/models/events.py`、`backend/tests/unit/test_event_common_models.py` 与 `docs/STATUS.md` 执行 staged audit/commit；Codex 不执行 Git 写操作。只有 05A 经用户 commit 且工作区恢复 clean baseline 后，才可在新的 Codex session 明确开始 M2.5-05B；不得提前开始 05C、05D 或后续 integration。
