@@ -5,7 +5,7 @@
 - 产品名称：TripTrack — 私人旅行行程助手
 - 文档状态：正式需求源
 - 当前版本：1.1
-- 最后更新时间：2026-08-10
+- 最后更新时间：2026-08-12
 - 当前首个使用场景：2026 年昆明与大理家庭旅行
 
 本文件是后续设计、实施和验收的需求基准。发生冲突时，应暂停实施并先澄清或修订本文件。
@@ -164,7 +164,9 @@ Event create POST 必须先做只足以提取 Event UUID 的 minimal envelope pa
 
 所有新 Event 都必须包含 `category`、`subtype`、足以派生 canonical `title` 的 subtype-specific identifying facts，以及能生成 projection 的单日锚点或起止日期。客户端不直接创建或编辑 canonical `title`；服务端在 validated subtype facts 存在后派生并持久化它。`notes`、`price_amount` 和 `currency` 可选；`price_amount` 与 `currency` 必须同时存在或同时为空。`price_amount` 使用非负十进制表示，不使用浮点数；`currency` 使用三个 ASCII uppercase letters。`duration_minutes` 若存在必须是正整数。Event `notes` 是该事项的业务备注，不是 M8 `DayNote`。
 
-下方字段矩阵描述逻辑业务字段，不允许同一事实同时以共用关系型字段和 `details_json` 两份值保存。Canonical `title` 的映射固定为：transport 由 origin/destination/service identifying facts 形成；lodging/activity/dining/other 的必填 `name` 是 subtype-specific identifying fact，由服务端规范化并形成 `title`，但不再保存另一份可独立编辑的 title truth。`notes`、`price_amount`/`currency` 与 primary/origin/destination Place relations 是 Event-level common truth；它们虽然按适用 subtype 列在矩阵中，但不复制进 concrete details。日期时间、reservation 等其余事实也各自只有一个 canonical 值；versioned `details_json` 只承载经 concrete details model 验证的 subtype-specific 表示，不是客户端可写的任意 JSON。
+下方字段矩阵描述产品级逻辑业务字段，不允许同一事实同时以共用关系型字段和 `details_json` 两份值保存。Canonical `title` 的映射固定为：transport 由 origin/destination/service identifying facts 形成；lodging/activity/dining/other 的必填 `name` 是 subtype-specific identifying fact，服务端以后基于经验证的值形成 `title`，但不得借 title derivation 改写 concrete details 中保留的原始字符串，也不再保存另一份可独立编辑的 title truth。`notes`、`price_amount`/`currency` 与 primary/origin/destination Place relations 是 Event-level common truth；它们虽然按适用 subtype 列在矩阵中，但不复制进 concrete details。日期时间、reservation 等其余事实也各自只有一个 canonical 值；versioned `details_json` 只承载经 concrete details model 验证的 subtype-specific 表示，不是客户端可写的任意 JSON。
+
+本节矩阵是产品级 Event facts 与 requiredness 的需求源；`PLAN_M2_5.md` 的“05B Transport/lodging details authoritative contract”在该产品边界内进一步冻结四个 schema-v1 concrete details models 的 exact storage surface、null/serialization、string 与 chronology 语义。两层分别回答“产品有哪些事实”和“05B 的 `details_json` 精确保存哪些字段”，不是两套可互相覆盖的业务字段合同。
 
 ### ItineraryItem
 
@@ -200,12 +202,14 @@ M2.5 的一级 category 与稳定机器 subtype 为：
 - `dining`：`breakfast`、`lunch`、`dinner`、`cafe`、`other_dining`。
 - `other`：`other`。
 
-Subtype 是不随界面语言变化的机器值。`reservation_status` 只允许 `not_required`、`not_reserved`、`confirmed`。下列矩阵是 M2.5 category/subtype 字段合同的唯一事实源；后续计划、模型、表单和测试必须引用本矩阵，不得重新定义另一套必填性。
+Subtype 是不随界面语言变化的机器值。`reservation_status` 只允许 `not_required`、`not_reserved`、`confirmed`。下列矩阵是 M2.5 产品级 category/subtype 业务事实的唯一需求源；后续计划、模型、表单和测试必须保持一致。05B concrete details 的 exact storage matrices 由 `PLAN_M2_5.md` 在不增加产品事实的前提下规范化列出。
+
+05B schema v1 的每个 concrete details object 都有 required、non-null、exact subtype token 的 `kind`。其 optional fields 可以 omitted 或显式 JSON `null`，二者没有业务差异；canonical JSON 保留完整字段 surface，并把空值写为 `null`。05B 保留的 business strings 使用 strict、nonblank Unicode string 语义并原样保存：普通短字段最多 256 Unicode code points，`check_in_instructions` 最多 2000；详细边界见 `PLAN_M2_5.md` 与 D-038。
 
 #### `transport / flight`
 
 - 必填：`flight_number`、`origin_name`、`destination_name`、`departure_date`、`departure_time`、`arrival_date`、`arrival_time`。
-- 选填：`origin_place_id`、`destination_place_id`、`origin_timezone`、`destination_timezone`、`origin_terminal`、`destination_terminal`、`gate`、`check_in_deadline`、`suggested_airport_arrival`、`seat`、`cabin`、`booking_reference`、`price_amount`、`currency`、`notes`。
+- 选填：`origin_place_id`、`destination_place_id`、`origin_timezone`、`destination_timezone`、`origin_terminal`、`destination_terminal`、`gate`、`seat`、`cabin`、`booking_reference`、`price_amount`、`currency`、`notes`。
 - 不另设与 `departure_date` 重复的 `flight_date`。
 
 #### `transport / train`
@@ -216,7 +220,9 @@ Subtype 是不随界面语言变化的机器值。`reservation_status` 只允许
 #### `transport / ferry`
 
 - 必填：`service_or_route`、`origin_name`、`destination_name`、`departure_date`、`departure_time`、`arrival_date`、`arrival_time`。
-- 选填：`origin_place_id`、`destination_place_id`、`origin_timezone`、`destination_timezone`、`suggested_terminal_arrival`、`seat_or_cabin`、`booking_reference`、`price_amount`、`currency`、`notes`。
+- 选填：`origin_place_id`、`destination_place_id`、`origin_timezone`、`destination_timezone`、`seat_or_cabin`、`booking_reference`、`price_amount`、`currency`、`notes`。
+
+`check_in_deadline`、`suggested_airport_arrival` 与 `suggested_terminal_arrival` 不属于 05B schema-v1 canonical transport schedule facts。仅用 LocalTime 无法无歧义表达前一日或跨午夜 operational reminder；三者延后到未来独立冻结的 operational/reminder metadata contract。当前可在 Event `notes` 中记录非结构化提醒；M2.5 不为它们发明 LocalDateTime、duration、offset 或 relative-minutes schema。
 
 #### `lodging / lodging`
 
@@ -260,7 +266,11 @@ M2.5 不实现 Flight、Train 或 Ferry 自动识别。只有在合法、稳定�
 - M2.5 新 projection 只追加到对应 Day 尾部；任意位置插入和排序属于 M3。
 - 同一 Event mutation 对每个受影响 Day 的 `order_version` 至多递增一次。
 
-Transport 的 `departure_date` 和 `arrival_date` 是两端各自的当地日期。`arrival_date < departure_date` 始终拒绝；timezone 字符串非法也拒绝。两端 IANA timezone 都存在时，必须验证实际 arrival instant 严格晚于 departure instant，否则拒绝。任一 endpoint timezone 缺失时，不根据当地钟面大小推断实际先后，projection preview 必须显示“时间顺序未验证” warning，即使当地钟面看似递增；同一当地日期中 arrival clock 早于 departure clock 也可以保存，不得被 legacy projection 的 `planned_start <= planned_end` 约束拒绝。只有实际 chronology 可以证明时才不显示该 warning，任何路径都不得伪造 duration。
+Transport 的 `departure_date` 和 `arrival_date` 是两端各自的当地日期，flight/train/ferry 使用同一 chronology contract。`origin_timezone` 与 `destination_timezone` 各自 independently optional；两者都存在、都缺失或只存在一个都可进入验证。`arrival_date < departure_date` 始终拒绝，不受 timezone 是否存在影响；timezone 非空时必须是合法 IANA name。
+
+任一 endpoint timezone 缺失时，不执行 absolute-instant comparison，也不根据 `(date, time)` tuple 或当地钟面大小推断实际先后；第一层 date ordering 通过后，同日 `arrival_time <= departure_time` 仍可保存。后续 projection preview 必须显示“时间顺序未验证” warning，即使当地钟面看似递增；该 warning 属于 projection integration，不由 05B details model 生成。
+
+两端 timezone 都存在时，每个 `(local date, local time, IANA timezone)` 必须恰好映射到一个真实 instant。Spring-forward gap 等 nonexistent local time 必须拒绝，不得 normalize、前移、后移或静默选 offset；fall-back overlap 等 ambiguous local time 也必须拒绝，schema v1 不引入 `fold` 或 explicit UTC offset，也不默认选择 `fold=0`/`fold=1`。只有两端都 unique-resolved 后才要求 `arrival_instant > departure_instant`；相等或更早都拒绝。允许 same-date、overnight、cross-date 与 multi-day，只要满足以上规则。任何路径都不得伪造 duration；05B details validation 也不生成 warning、projection 或 `time_mode`。
 
 Projection reconciliation 的稳定 identity 映射为：role 不变时保留原 ID；`single → departure + arrival` 时原 `single` ID 改作 `departure` 并新建 `arrival`；`departure + arrival → single` 时保留 `departure` ID 改作 `single` 并删除 `arrival`；lodging 普通日期编辑中 `check_in`/`check_out` 各自保留 ID。不允许随机删除全部 projection 再重建。M5 引入 projection-level 用户数据后，任何 reconciliation 若将删除含非默认 status、rating、experience、skip reason 或 projection user note 的 projection，必须默认拒绝并返回结构化 warning/conflict；只能在用户显式确认重置后继续，不得静默丢失。具体确认 UX 在 M5 实施前冻结。
 

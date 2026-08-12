@@ -2,12 +2,12 @@
 
 ## 文档信息
 
-- 状态：已通过 planning/review gate 并冻结执行；M2.5-01 已冻结于 `81abb9f`，M2.5-02、03、04A、04B 已分别完成并提交。本次 pre-05A docs-only checkpoint 只修复冻结文档状态并冻结 05A Common Event DTO contract，05A Python implementation 尚未开始，完成后等待 adversarial docs review。
-- 日期：2026-08-10。
+- 状态：已通过 planning/review gate 并冻结执行；M2.5-01、02、03、04A、04B 与 05A 已分别完成并提交。当前为 pre-05B docs-only contract repair：只修复首次 05B Frozen Contract Audit 的五个 blocker，05B implementation 尚未开始，文档补丁完成后等待 adversarial docs review。
+- 日期：2026-08-12。
 - 基线分支：`iteration-1`。
-- 当前代码基线：`58c5d89 feat: add immutable projection link constraints`。
-- 已完成执行单元：M2.5-02、M2.5-03、M2.5-04A、M2.5-04B。
-- 下一 implementation unit：M2.5-05A — Common Event model。
+- 当前代码基线：`e04873f feat: add common event domain models`。
+- 已完成执行单元：M2.5-02、M2.5-03、M2.5-04A、M2.5-04B、M2.5-05A。
+- 下一 implementation unit：本次 docs repair 经 adversarial review、用户提交且新 session 回到 clean baseline 后，只能是 M2.5-05B — Transport 与 lodging details。
 - 需求源：`docs/PRODUCT_SPEC.md` 1.1。
 - 上层路线：`docs/PLAN_ITERATION_1.md` 与 `docs/ROADMAP.md`。
 - 适用范围：只适用于 M2.5；不得据此开始 M3 或 Iteration 1.5。
@@ -61,7 +61,7 @@ M2.5 在冻结的 M2 与尚未开始的 M3 之间，引入：
 - `dining`：`breakfast`、`lunch`、`dinner`、`cafe`、`other_dining`。
 - `other`：`other`。
 
-所有 subtype 先完成手工模式。字段、requiredness 与值语义的唯一正式来源是 `PRODUCT_SPEC.md` 的“Category/subtype 与字段合同”；本计划和测试计划只引用该矩阵，不定义第二套字段。AMap 只增强 Place 选择，不得成为 Event 保存的硬依赖。
+所有 subtype 先完成手工模式。产品级 Event facts 与 requiredness 的唯一需求源是 `PRODUCT_SPEC.md` 的“Category/subtype 与字段合同”；本计划不增加另一套产品事实。为消除 storage/domain ambiguity，本计划分别冻结 05A common ownership 与 05B concrete details exact surface，测试计划据此验证两层映射。AMap 只增强 Place 选择，不得成为 Event 保存的硬依赖。
 
 Event 创建成功后 category/subtype 不可变。Create wizard 可以在提交前切换类型并确认丢弃不兼容 draft 字段；Edit wizard 固定 persisted category/subtype，只编辑该 subtype 的业务字段，不提供类型转换。需要改变类型时由用户新建正确 Event，再明确确认删除旧 Event；update API 对类型变化零写入并返回 08A 冻结的结构化 immutable error。
 
@@ -135,7 +135,7 @@ M2.5 的冻结设计是：
 - `trip_events` 保存跨 subtype 共用的关系型 canonical 字段。
 - subtype-specific 字段使用带版本的 `details_json`。
 - `trip_events` 必须为不可变的 `create_fingerprint` 与正整数 `create_fingerprint_version` 提供存储位置；普通 Event edit、schedule mutation 和 projection status mutation 均不可修改。
-- 05A common/base DTO 不包含 details；05B/05C 的 concrete details models 存在后才组成 strict discriminated union。所有 DTO 拒绝额外字段。
+- 05A common/base DTO 不包含 details。05B 只发布 flight/train/ferry/lodging 四个 concrete details models，不发布任何 four-branch partial production union；05C 完成另外九个 concrete models 后，才发布完整 13-branch strict discriminated union。所有 DTO 拒绝额外字段。
 - 数据库验证 `json_valid`，并保持 details kind 与 Event subtype 一致。
 - 不保存外部 provider 原始 payload。
 - `price_amount` 使用非负十进制且不使用 float；与 currency 必须成对出现。
@@ -166,7 +166,7 @@ Migration 采用完整、连续且不可变的前向序列；下列单元已经�
 
 - 05A Common Create、Common Update、Common Persisted/Read 均不包含 `details` 或 `details_json`。
 - 05A 不使用 `dict[str, Any]`、arbitrary JSON placeholder、permissive envelope、fake discriminated union 或 generic raw payload 代替尚不存在的 concrete details。
-- 05B 定义 flight/train/ferry/lodging concrete details；05C 定义 activity/dining/other concrete details。只有 concrete details model 存在后，后续 domain composition 才把 validated details model 经 `model_dump(mode="json")` 转为 `details_json` persistence boundary。
+- 05B 定义 flight/train/ferry/lodging 四个 concrete details models；05C 定义 activity/dining/other 九个 concrete details models，并在十三个分支全部存在后发布唯一完整 union。05B 不发布 partial union。后续 domain composition 才把 validated details model 经 canonical `model_dump(mode="json")` 转为 `details_json` persistence boundary。
 - `details_json` 始终是 immutable 0003 冻结的 physical persistence representation，不是 05A client-writable arbitrary JSON，也不进入 05A internal common relational projection。
 - `notes`、`price_amount`/`currency` 与 `primary_place_id`/`origin_place_id`/`destination_place_id` 是 common relational truth，concrete details 不得复制等价字段。日期、时间、reservation 和 subtype identifying facts 由 05B/05C concrete models 定义，05A 不提前创建这些业务字段。
 
@@ -270,7 +270,7 @@ Client 不把 persisted `version` 当作可写业务字段。未来 generic Even
 
 #### Place relationship boundary
 
-`primary_place_id`、`origin_place_id`、`destination_place_id` 是 nullable common relational Place fields，Create/Update 可写、Persisted 可读。05A 只验证 identifier type，不查询数据库、不要求 Place 已存在、不创建 Place、不调用 provider，也不执行 category-specific Place requiredness。Transport 与其他 category 应使用哪些 slot，由 05B/05C concrete validation 和后续 Event service 决定。
+`primary_place_id`、`origin_place_id`、`destination_place_id` 是 nullable common relational Place fields，Create/Update 可写、Persisted 可读。05A 只验证 identifier type，不查询数据库、不要求 Place 已存在、不创建 Place、不调用 provider，也不执行 category-specific Place requiredness。05B/05C concrete details models 不包含或查询这些 fields；category 应使用哪些 slot 只由后续 Event composition/service 在 common 与 concrete models 都已验证后决定。
 
 #### UUID contract
 
@@ -282,7 +282,7 @@ Client 不把 persisted `version` 当作可写业务字段。未来 generic Even
 - Local Time：semantic Python type 为 `datetime.time`，表达 second-precision local wall-clock time；合法 Python 值必须满足 `tzinfo is None` 且 `microsecond == 0`，aware `time`、非零 microseconds、`datetime` 或 `timedelta` 均非法。JSON input/output 的唯一 canonical lexical form 是精确 8 个字符的 `HH:MM:SS`：hour/minute/second 都为两位十进制数，范围分别为 `00..23`/`00..59`/`00..59`，seconds 不得省略。`HH:MM`、未按两位补零、fractional seconds、`Z`/数字 offset、空字符串、whitespace-padded 或超范围字符串均 validation FAIL。该边界不依赖 Pydantic 默认 `time` coercion；不 trim、不 silent add/remove seconds、不 round/truncate fractional seconds、不做 timezone conversion 或 offset normalization。Accepted Local Time 经 `model_dump(mode="json")` 必须始终输出 `HH:MM:SS`。这只冻结 Local Time field 自身的 domain JSON shape，不冻结 fingerprint 的 object key order、whitespace、separators 或整个 payload byte encoding。
 - Timezone：string IANA timezone name，使用 Python stdlib `zoneinfo.ZoneInfo` 验证；不得用 regex 伪验证，不接受 fixed-offset string 作为 IANA substitute，不猜测 timezone，也不 silent fallback UTC。`Asia/Shanghai`、`America/Los_Angeles`、`UTC` 是有效示例。
 
-这些 primitives 供 05B/05C concrete fields 复用。05A 只定义 primitive，不决定具体 Local Time field 的 requiredness、nullability 或 business meaning，也不创建 `departure_date`、`arrival_date`、`check_in_date`、reservation time 或其他 subtype schedule field。05B/05C 定义具体字段，related chronology、timezone pairing 与 projection semantics 分别属于 05B/05C/05D 及后续 projection integration，不属于 05A。
+这些 primitives 供 05B/05C concrete fields 复用。05A 只定义 primitive，不决定具体 Local Time field 的 requiredness、nullability 或 business meaning，也不创建 `departure_date`、`arrival_date`、`check_in_date`、reservation time 或其他 subtype schedule field。Transport/lodging chronology 与 timezone pairing 由 05B 冻结；activity/dining/other constraints 由 05C 冻结；`time_mode` 推导仍只属于 05D；projection warning 与 projection generation 属于后续 integration，均不属于 05A。
 
 Local Time 继续使用秒精度，是为了与已冻结的 M2 `ItineraryItem` 及 immutable 0001 projection persistence 的 `HH:MM:SS` 表示保持一致；M2.5 Event details 未来会产生 projections，因此不引入 rounding、truncation、precision loss 或第二套 canonical time representation。该选择不修改 legacy M2 contract，只使新 Event domain 与已有 frozen projection precision 对齐。
 
@@ -291,7 +291,89 @@ Local Time 继续使用秒精度，是为了与已冻结的 M2 `ItineraryItem` �
 - 所有 05A DTO 使用 `extra="forbid"`。客户端不能塞入 `time_mode`、`details`/`details_json`、fingerprint、DB timestamps、subtype-specific fields、raw provider fields 或 typo fields。
 - 不对整个 Pydantic model 机械使用 `strict=True`，以免破坏正常 JSON UUID/date/decimal-string parsing；按本合同执行 field-level strictness。Local Time JSON input 必须在 field boundary 显式锁定为 exact `HH:MM:SS`，不能把 Pydantic 默认 `time` coercion 当作接受格式的事实源；这不改变其他字段已冻结的 coercion policy。
 - 05A 只实现 common models、category/subtype pair validation 和 shared primitives，不实现 concrete details、chronology、reservation、title derivation、projection `time_mode` derivation、projection engine、DB writer、fingerprint generation/comparison 或 API。
-- 冻结 decomposition 保持 `05A → 05B → 05C → 05D`，不得合并。05A implementation 完成、review、verify 并由用户 commit 后，唯一下一 implementation unit 是 05B。
+- 冻结 decomposition 保持 `05A → 05B → 05C → 05D`，不得合并。05A 已完成、review、verify 并由用户提交为 `e04873f feat: add common event domain models`；本次 pre-05B docs repair 通过 review 并由用户提交前不得开始代码，之后唯一下一 implementation unit 是 05B。
+
+### M2.5-05B Transport/lodging details authoritative contract
+
+本节是 05B 的 normative implementation contract，精确冻结 schema-v1 的 transport/lodging concrete details surface 与 domain semantics。`PRODUCT_SPEC.md` 继续定义产品级 Event facts；本节只把其中属于 `details_json` 的四个 subtype 表示映射为唯一可实现的 concrete contract，不增加产品字段。
+
+#### Production publication boundary 与 `kind`
+
+- 05B production code 只发布 flight、train、ferry、lodging 四个 concrete details models。实际 class names 按仓库现有命名约定确定，语义角色分别为 `FlightDetails`、`TrainDetails`、`FerryDetails`、`LodgingDetails`。
+- 每个 concrete model 都使用 `extra="forbid"`，并包含 required、non-null、无 default 的 `kind`。`kind` 必须是该模型的 exact `Literal` token：`flight`、`train`、`ferry` 或 `lodging`；不得 strip、case-fold、alias、接受相邻 subtype 或在缺失时补默认值。
+- 05B 不得发布名为 `EventDetails`、`TripEventDetails`、`ManualDetails` 或其他暗示完整 Event details domain 的 four-branch partial union，也不得发布任何公共 four-branch discriminated union。
+- 05B tests 直接验证四个 concrete models。若 discriminator behavior 测试需要 `TypeAdapter`，它只能存在于 test-local scope，不得成为 production export 或 production contract。
+- 05C 完成另外九个 activity/dining/other concrete models 后，才发布完整 13-branch strict discriminated union。05B 不为 05C 预留 permissive/raw branch。
+- Concrete details JSON 不包含 `schema_version` 或 `details_schema_version`；关系型 `trip_events.details_schema_version` 仍是唯一 version truth。
+
+#### Exact field matrices
+
+下表是 05B concrete details 的完整且排他的 field surface；“required non-null”字段 omitted 或为 JSON `null` 都失败，“optional nullable”字段遵守下一节统一的 omitted/null 语义。表外任何字段都因 `extra="forbid"` 失败。
+
+| Concrete model | Required non-null | Optional nullable |
+| --- | --- | --- |
+| Flight | `kind`, `flight_number`, `origin_name`, `destination_name`, `departure_date`, `departure_time`, `arrival_date`, `arrival_time` | `origin_timezone`, `destination_timezone`, `origin_terminal`, `destination_terminal`, `gate`, `seat`, `cabin`, `booking_reference` |
+| Train | `kind`, `train_number`, `origin_name`, `destination_name`, `departure_date`, `departure_time`, `arrival_date`, `arrival_time` | `origin_timezone`, `destination_timezone`, `carriage`, `seat`, `ticket_gate`, `booking_reference` |
+| Ferry | `kind`, `service_or_route`, `origin_name`, `destination_name`, `departure_date`, `departure_time`, `arrival_date`, `arrival_time` | `origin_timezone`, `destination_timezone`, `seat_or_cabin`, `booking_reference` |
+| Lodging | `kind`, `name`, `check_in_date`, `check_in_time`, `check_out_date`, `check_out_time` | `room_type`, `booking_reference`, `phone`, `check_in_instructions` |
+
+Flight 不含 `check_in_deadline` 或 `suggested_airport_arrival`；Ferry 不含 `suggested_terminal_arrival`。Lodging 不含 timezone 字段。
+
+#### Optional、null 与 canonical serialization
+
+- 所有 05B optional fields 都可以 omitted，也可以显式提交 JSON `null`；两种输入的业务语义完全等价，validated domain value 都是 `None`。
+- 调用方是否显式提供 optional key 不是 05B 的 business、validation、persistence、details semantic 或 chronology state。Pydantic 可以自然保留 `model_fields_set` 或等价 framework-internal provenance；本合同不要求删除、归一化、伪造或覆盖该 metadata，也不要求 omitted model 与 explicit-null model 的 internal field set 相等。此类 metadata 是 non-normative，不是 canonical business truth。
+- Canonical details dump 固定为 `model_dump(mode="json")`，必须包含 concrete model 的完整 field surface。Optional field 为 `None` 时输出 `"field_name": null`，不得在 canonical details dump 使用 `exclude_none=True`、`exclude_unset=True` 或其他省略 null/unset key 的策略。Omitted 与 explicit-null input 的 canonical dump 必须相同。
+- Round-trip 必须满足：omitted input → validated model → canonical dump with null keys → validate，并保持相同 domain semantics。
+- 05B 不实现 persistence 或 fingerprint。未来这些层不得只因 framework-internal field-set provenance 不同，就把 omitted 与 explicit null 解释为两个不同的 05B business states；任何 fingerprint canonicalization 仍须遵守当时冻结的 fingerprint-version contract。本合同不修改任何历史 fingerprint version、canonical bytes、stored digest 或 decoder。
+
+#### Strict business-string contract
+
+- 05B 的 business strings 使用 strict string semantics。不得把 `int`、`float`、`bool`、`bytes`、collection 或 object coercion 为 string。
+- Required identifying strings 是 required、non-null；optional string omitted/null 合法，但 non-null 时执行与 required string 相同的 value validation。
+- 每个 non-null business string 必须至少包含一个不是 Unicode whitespace 的 code point。Unicode whitespace semantics 只用于判定 blank，不用于修改值；`""`、`" "`、`"\t"`、`"\n"`、`" \t\n "` 均失败。
+- Validation 必须原样保留合法字符串：不 trim、不 case-normalize、不 collapse whitespace。因此 `"ABC"`、`" ABC "`、`"A B"` 均通过并按输入原值保存。
+- 普通短 business string 的上限是 256 Unicode code points，按未修改原值计数并包含其中保留的 whitespace；256 通过、257 失败。该上限适用于 `flight_number`、`train_number`、`service_or_route`、`origin_name`、`destination_name`、`origin_terminal`、`destination_terminal`、`gate`、`seat`、`cabin`、`carriage`、`ticket_gate`、`seat_or_cabin`、`booking_reference`、lodging `name`、`room_type` 与 `phone`，以及本矩阵中任何其他 retained short business string。
+- `check_in_instructions` 的上限是 2000 Unicode code points，2000 通过、2001 失败，并遵守相同 strict/nonblank/preserve-original 规则。
+- `phone` 只是 strict、nonblank、最多 256 code points 的 short business string。05B 不定义电话格式解析、regex phone parser、country code normalization 或号码可拨打性判断。
+- 05B 不执行 carrier normalization、flight/train-number normalization 或 booking-reference normalization。
+
+#### 05A primitives 与 optional timezone semantics
+
+- 05B 必须原样复用已在 `e04873f` 提交的 `LocalDate`、`LocalTime` 与 `IanaTimezone`，不得修改 05A contract 或建立第二套 date/time/timezone primitive。
+- `LocalTime` 继续只接受 exact `HH:MM:SS`、second precision、无 offset、无 fractional seconds；05B 不 trim、补秒、截断、舍入或转换 timezone。
+- Transport 的 `origin_timezone` 与 `destination_timezone` independently optional：两者都存在、都缺失、只存在 origin 或只存在 destination 均合法进入 chronology validation。Omitted/null 都得到 `None`；non-null 必须通过 05A `IanaTimezone`。
+- Lodging 没有 timezone 字段，不进行 IANA、instant 或 DST resolution。
+
+#### Transport DST resolution 与 chronology
+
+Flight、train、ferry 使用同一三层 chronology contract：
+
+1. `arrival_date < departure_date` 始终 validation FAIL，不论 timezone 是否存在。
+2. 任一 endpoint timezone 为 `None` 时，不执行 absolute-instant comparison，也不按 `(date, time)` tuple 或 wall-clock time 比较先后。第一层通过后，同日 `arrival_time <= departure_time` 可以保存；05B 不因 timezone 不完整而猜测 chronology。
+3. 两个 timezone 都存在时，departure 与 arrival endpoint 都必须 unique-resolve。一个 endpoint 的 `(local date, local time, IANA timezone)` 能 round-trip 回相同 local fields 的 distinct real-instant 集合：恰有一个 instant 才是 unique；零个是 nonexistent；多于一个是 ambiguous。任一 endpoint nonexistent 或 ambiguous 都 validation FAIL。两端 unique-resolved 后，必须满足 `arrival_instant > departure_instant`；equal 或 earlier 均失败。
+
+Nonexistent local time（例如 spring-forward gap）不得 normalize、shift forward、shift backward、采用某个 offset 或 silent correction。Ambiguous local time（例如 fall-back overlap）同样拒绝；details schema v1 不引入 `fold`、explicit UTC offset，不默认选择 `fold=0` 或 `fold=1`。即使 direct Python `time` value 带有 runtime `fold` hint，05B 也不得用它绕过 ambiguous rejection。未来若需表示这些少数场景，必须通过新的 frozen schema evolution。
+
+上述规则允许 same-date、overnight、cross-date 与 multi-day transport，只要 date layer 与在适用时的 strict instant ordering 都通过。05B 不用 local tuple 或单独 wall-clock 替代 absolute instant，也不生成 duration、warning、projection 或 `time_mode`；缺 timezone 的“时间顺序未验证”warning 仍属于 06/07B projection preview contract。
+
+#### Lodging chronology
+
+Lodging 只比较当地 wall-clock fields，规则固定为：
+
+- `check_out_date < check_in_date` → FAIL。
+- `check_out_date > check_in_date` → PASS，不额外比较两个 time；因此次日相同 clock time PASS。
+- 日期相同时，只有 `check_out_time > check_in_time` PASS；equal 或 earlier 都 FAIL。
+
+05B 不为 lodging 引入 IANA timezone、`ZoneInfo` instant resolution、DST resolution 或 duration。
+
+#### Common/details ownership 与字段边界
+
+- Concrete details 不得包含 `category`、`subtype`、`title`、`notes`、`price_amount`、`currency`、`primary_place_id`、`origin_place_id`、`destination_place_id`、`details_schema_version`、`version`、`create_fingerprint`、`create_fingerprint_version`、`created_at`、`updated_at` 或 `time_mode`。
+- `origin_name`、`destination_name` 与 lodging `name` 是 subtype identifying business facts，不是 Place UUID duplication。05B 不查询或创建 Place，也不调用 provider。
+- Common relevant booking fact 在四个 matrices 中只有 optional nullable `booking_reference`。Flight 另有 `seat`、`cabin`、`origin_terminal`、`destination_terminal`、`gate`；Train 另有 `carriage`、`seat`、`ticket_gate`；Ferry 另有 `seat_or_cabin`；Lodging 另有 `room_type`、`phone`、`check_in_instructions`。
+- 不得新增 `reservation_status`、`confirmation_number`、carrier/operator、address、URL、`room_number`、duration、provider fields、provider/raw payload 或任何 lookup-derived field。
+- `check_in_deadline`、`suggested_airport_arrival` 与 `suggested_terminal_arrival` 延后到未来独立的 operational/reminder metadata contract。LocalTime 单独不足以表达跨午夜或前一日提醒；05B 不为它们发明 LocalDateTime、duration、offset 或 relative-minutes schema。当前非结构化提醒写入 Event-level `notes`。
 
 ## 6. 微里程碑总览
 
@@ -394,27 +476,27 @@ Local Time 继续使用秒精度，是为了与已冻结的 M2 `ItineraryItem` �
 
 ### M2.5-05B：Transport 与 lodging details
 
-- **Unique goal**：只完成 flight/train/ferry/lodging 的 manual details union 与校验。
-- **Prerequisites**：05A 已提交。
-- **Scope**：逐字段实现 `PRODUCT_SPEC.md` 唯一字段矩阵中 flight/train/ferry/lodging 的 subtype-specific requiredness、值语义和交叉字段约束；复用 05A 的 notes、price/currency、Place relations 与 shared primitives，不在 details 中复制 common truth。Lodging 必须在后端以当地 wall-clock datetime 验证 checkout 严格晚于 check-in；本计划不另定义字段集合。
-- **Explicit non-scope**：无 lookup 字段来源、provider adapter、activity/dining/other、数据库 API。
+- **Unique goal**：只完成并直接发布 flight/train/ferry/lodging 四个 concrete details models 与本计划 authoritative contract 的全部校验；不发布 partial production union。
+- **Prerequisites**：05A 已提交为 `e04873f`；本次 pre-05B docs repair 已通过 adversarial review、由用户提交，且新的 implementation session 从 clean baseline 开始。
+- **Scope**：逐字段实现本计划“05B Transport/lodging details authoritative contract”的 exact matrices、required/non-null 与 optional nullable 语义、canonical null serialization、strict business strings、05A primitive reuse、transport DST/chronology、lodging wall-clock chronology、`kind` literal、`extra="forbid"` 与 common/details ownership。
+- **Explicit non-scope**：不发布 `EventDetails`/`TripEventDetails`/`ManualDetails` 或其他 four-branch partial union；不实现 lookup 字段来源、provider adapter、activity/dining/other、title derivation、projection warning/generation、`time_mode`、数据库/API、Place lookup/create；不修改 0001—0004，不创建 0005。
 - **Expected files**：Event models 与对应 unit tests。
 - **Database/API compatibility**：无 route/schema 变化；validated concrete model 可由后续 composition 经 `model_dump(mode="json")` 进入冻结 `details_json` persistence boundary。
-- **Tests**：以 PRODUCT_SPEC 字段矩阵为参数源，覆盖各 subtype 最小合法值、全部 subtype-specific 选填值、extra 字段、日期、时区和终点校验；lodging 覆盖同日合法、同日相等/更早拒绝、次日/多日合法和 checkout date 更早拒绝。Common price/currency、Place、UUID 和 notes ownership 沿用 05A tests，不在 details 重复定义。
-- **Review focus**：是否暗含自动 provider；nullable 字段是否削弱手工完整性。
+- **Tests**：逐项执行 `TEST_PLAN.md` 的 05B A—U frozen matrix，包括四个 exact fields、omitted/null/canonical null round-trip、strict string 与 256/2000 boundaries、exact `kind`、DST unique/nonexistent/ambiguous、transport absolute chronology、missing-timezone behavior、lodging chronology、无 deferred auxiliary fields、无 common duplication、无 public partial union、无 provider/raw/`time_mode`。DST fixtures 使用固定 date/IANA zone，不依赖机器当前 timezone/date。
+- **Review focus**：四个 production exports 是否越界形成 partial union；optional/null/canonical dump 是否一致；strict strings 是否发生 coercion 或 normalization；DST gap/overlap 是否被静默接受；missing timezone 是否误做 wall-clock comparison；common/deferred/provider fields 是否泄漏。
 - **Commit gate**：全 subtype fixtures 可纯手工构造且 review 通过，由用户提交。
 - **Next session only task**：M2.5-05C。
 
 ### M2.5-05C：Activity、dining 与 other details
 
-- **Unique goal**：只完成 activity/dining/other details union 与校验。
+- **Unique goal**：完成 activity/dining/other 的九个 concrete details models 与校验，并在全部十三个 concrete models 齐备后发布完整 13-branch strict discriminated union。
 - **Prerequisites**：05B 已提交。
-- **Scope**：逐字段实现 `PRODUCT_SPEC.md` 唯一字段矩阵中 activity/dining/other 的 subtype-specific requiredness、值语义和交叉字段约束；other 提供 `name` identifying fact 供后续 service 派生 title。复用 05A 的 notes、price/currency、Place relations 与 shared primitives，不在 details 中复制 common truth；本计划不另定义字段集合。
+- **Scope**：逐字段实现 `PRODUCT_SPEC.md` 产品级矩阵中 activity/dining/other 的 subtype-specific requiredness、值语义和交叉字段约束；other 提供 `name` identifying fact 供后续 service 派生 title。复用 05A 的 notes、price/currency、Place relations 与 shared primitives，不在 details 中复制 common truth；只有九个新 concrete models 验证完成后，才把它们与 05B 四个 models 组成完整 union。
 - **Explicit non-scope**：不实现 UI、projection、数据库 API 或每日 notes。
 - **Expected files**：Event models 与对应 unit tests。
 - **Database/API compatibility**：无 route/schema 变化；Event notes 与 DayNote 明确分开；validated concrete model 只通过后续 composition 进入 `details_json` persistence boundary。
-- **Tests**：以 PRODUCT_SPEC 字段矩阵为参数源，覆盖每个 subtype 最小合法值、全部 subtype-specific 选填值、extra 字段、other identifying fact 和正整数 duration 边界。Common price/currency、Place、UUID 和 notes ownership 沿用 05A tests，不在 details 重复定义。
-- **Review focus**：Event notes 是否误扩展为 M8；subtype 间字段是否错误复用。
+- **Tests**：以 PRODUCT_SPEC 产品级矩阵为参数源，覆盖每个 subtype 最小合法值、全部 subtype-specific 选填值、extra 字段、other identifying fact、正整数 duration 边界，以及完整十三分支 discriminator；Common price/currency、Place、UUID 和 notes ownership 沿用 05A tests，不在 details 重复定义。
+- **Review focus**：Event notes 是否误扩展为 M8；subtype 间字段是否错误复用；完整 union 是否遗漏/重复分支或保留 05B partial-union artifact。
 - **Commit gate**：模型矩阵全部通过，review 无 finding，由用户提交。
 - **Next session only task**：M2.5-05D。
 
@@ -543,7 +625,7 @@ Local Time 继续使用秒精度，是为了与已冻结的 M2 `ItineraryItem` �
 
 - **Unique goal**：实现 flight/train/ferry 的完整手工字段和客户端校验。
 - **Prerequisites**：09 已提交；05B Event DTO 已冻结。
-- **Scope**：逐字段呈现并校验 PRODUCT_SPEC 唯一字段矩阵中的三种 transport 合同；不在本计划建立第二套字段定义。
+- **Scope**：逐字段呈现并校验 PRODUCT_SPEC 产品级矩阵与本计划 05B authoritative contract 中的三种 transport 合同；不增加字段，不呈现已 deferred 的 auxiliary operational times。
 - **Explicit non-scope**：无自动识别、lookup button、provider adapter、AMap selector 或 save integration。
 - **Expected files**：transport form components、draft mapping、frontend tests。
 - **Database/API compatibility**：只产生合法 Event draft，不调用旧 item API。
@@ -556,7 +638,7 @@ Local Time 继续使用秒精度，是为了与已冻结的 M2 `ItineraryItem` �
 
 - **Unique goal**：实现住宿 check-in/check-out 与业务详情手工表单。
 - **Prerequisites**：10A 已提交。
-- **Scope**：逐字段呈现并校验 PRODUCT_SPEC 唯一字段矩阵中的 lodging 合同；不在本计划重复字段集合。
+- **Scope**：逐字段呈现并校验 PRODUCT_SPEC 产品级矩阵与本计划 05B authoritative contract 中的 lodging 合同；不增加字段。
 - **Explicit non-scope**：不接 AMap、不保存、不生成 projections。
 - **Expected files**：lodging form、draft mapping、tests。
 - **Database/API compatibility**：输出 05B 定义的 lodging draft。

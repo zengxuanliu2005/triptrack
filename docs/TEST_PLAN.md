@@ -236,15 +236,45 @@ M11 seed 另行验证相同受管种子重复执行的幂等性；该合同与 J
 - Timezone 使用 `ZoneInfo`，接受 `Asia/Shanghai`、`America/Los_Angeles`、`UTC`，拒绝 invalid IANA name 和 fixed-offset substitute，不 fallback UTC。
 - 所有 05A DTO 都明确证明 no `details`、no `details_json`、no subtype-specific fields、no `time_mode`；不以 `dict[str, Any]`、permissive envelope、fake union 或 whole-model `strict=True` 规避字段合同。
 
-#### 05B/05C/05D later model coverage
+#### 05B frozen transport/lodging model coverage
 
-- `PRODUCT_SPEC.md` 的唯一 category/subtype 字段矩阵是 fixtures、requiredness 和值语义的参数源；本测试计划不维护第二套 concrete details 字段定义。
-- Transport 的 flight/train/ferry、lodging/lodging、全部 activity、全部 dining 和 other/other 都有最小合法手工数据 fixture；每个 subtype 的 concrete 选填字段可规范化往返，并复用 05A common fields/primitives。
+05B tests 直接验证四个 concrete models；不得依赖或促成 production four-branch partial union。以下 A—U 是 implementation gate 的完整 frozen matrix：
+
+- **A. Four exact field matrices**：测试侧独立 hard-code 下列 expected sets，再断言实际 `model_fields`/等价 production surface 恰好相等；不得从 production model metadata 生成 expected sets：
+  - Flight required non-null：`kind`、`flight_number`、`origin_name`、`destination_name`、`departure_date`、`departure_time`、`arrival_date`、`arrival_time`；optional nullable：`origin_timezone`、`destination_timezone`、`origin_terminal`、`destination_terminal`、`gate`、`seat`、`cabin`、`booking_reference`。
+  - Train required non-null：`kind`、`train_number`、`origin_name`、`destination_name`、`departure_date`、`departure_time`、`arrival_date`、`arrival_time`；optional nullable：`origin_timezone`、`destination_timezone`、`carriage`、`seat`、`ticket_gate`、`booking_reference`。
+  - Ferry required non-null：`kind`、`service_or_route`、`origin_name`、`destination_name`、`departure_date`、`departure_time`、`arrival_date`、`arrival_time`；optional nullable：`origin_timezone`、`destination_timezone`、`seat_or_cabin`、`booking_reference`。
+  - Lodging required non-null：`kind`、`name`、`check_in_date`、`check_in_time`、`check_out_date`、`check_out_time`；optional nullable：`room_type`、`booking_reference`、`phone`、`check_in_instructions`。Lodging field surface 无 timezone。
+- **B. Required omission/null**：对四个 models 的每个 required field 分别做 omission 与 explicit `null` regression，二者都 FAIL；不得用 default 补 `kind` 或 identifying/schedule fact。
+- **C. Optional omitted/null/canonical key**：每个 optional field 分别覆盖 omitted PASS、explicit `null` PASS、两者对应 domain field value 都为 `None`；两种输入的 `model_dump(mode="json")` 结果必须相同、包含完整正式 field surface，且该 optional key 存在并为 JSON `null`。不得用 `exclude_none=True` 或 `exclude_unset=True` 形成 canonical details。测试不得要求两种输入的 `model_fields_set` 相同、为空或被删除；framework-internal provenance 不是 contract assertion，若被观察，最多只能证明其差异不影响 domain value 与 canonical dump。
+- **D. Strict business strings and limits**：对所有 retained string fields 参数化拒绝 int、float、bool、bytes、collection/object；`""`、`" "`、`"\t"`、`"\n"`、`" \t\n "` 按 Unicode whitespace blank policy FAIL。Non-ASCII whitespace fixtures 还必须覆盖单个 IDEOGRAPHIC SPACE `"\u3000"` FAIL、多个 `"\u3000\u3000"` FAIL、mixed Unicode-whitespace-only `" \t\u3000\n"` FAIL；nonblank control `"\u3000A\u3000"` PASS 且原值保留。`"ABC"`、`" ABC "`、`"A B"` 也 PASS 且 dump 保留原值；不得把 05B Unicode blank policy 混同于 05A persisted title 的 SQLite ASCII-space trim contract。所有 short fields 按未修改原值计数，保留 ASCII 256 code points PASS/257 FAIL，并以 UTF-8 多字节但单 code point 的 `"你"` 冻结 `"你" * 256` PASS、`"你" * 257` FAIL。`check_in_instructions` 同时覆盖 ASCII 2000 PASS/2001 FAIL，以及 `"你" * 2000` PASS、`"你" * 2001` FAIL，以检测误用 `len(value.encode("utf-8"))`；计数单位仍是 Unicode code points，不是 bytes 或 grapheme clusters。`phone` 只按 strict/nonblank/256 测试，不加入 phone parser；不得 normalization flight/train number、booking reference 或其他 strings。
+- **E. Exact `kind` literal**：每个 model 只接受自己的 exact lowercase token；missing、null、其他三个 token、大小写变体、前后 whitespace、alias 都 FAIL。
+- **F. Runtime extra rejection and no common-field duplication**：除 A 的独立 exact-surface assertions 外，使用其余字段全部合法的 payload 做代表性 runtime validation：Flight 加 `carriage`、Train 加 `gate`、Ferry 加 `ticket_gate`、Lodging 加 `departure_date`，以及至少一个 transport model 加 `room_type`，均必须以该 target field location 的 `extra_forbidden` ValidationError FAIL，确保失败原因与其他字段无关；不要求 subtype × field 全笛卡尔积。另逐项把 `category`、`subtype`、`title`、`notes`、`price_amount`、`currency`、`primary_place_id`、`origin_place_id`、`destination_place_id`、`details_schema_version`、`schema_version`、`version`、fingerprint metadata、timestamps 作为 extra 输入并断言 FAIL；`origin_name`/`destination_name`/lodging `name` 仍是合法 identifying facts。
+- **G. No deferred auxiliary fields**：Flight 的 `check_in_deadline`、`suggested_airport_arrival` 与 Ferry 的 `suggested_terminal_arrival` 均因 `extra="forbid"` FAIL；不得以 LocalTime、LocalDateTime、duration、offset 或 relative-minutes 旁路加入。
+- **H. Transport date ordering**：flight/train/ferry 对 `arrival_date < departure_date` 始终 FAIL，覆盖 both/none/only-one timezone；same-date、next-date 与 multi-day 进入后续相应规则。
+- **I. Two-timezone absolute chronology**：两端 timezone 都有值时，两 endpoint 先按 IANA zone/date unique-resolve，再比较 instants；`arrival_instant > departure_instant` PASS，不能用 local `(date,time)` tuple 代替。
+- **J. Missing-timezone chronology**：仅缺 origin、仅缺 destination、两端都缺分别覆盖；只执行 H 的 date ordering，不比较 wall clock。同日 `arrival_time < departure_time` 与 equal 都 PASS；05B model 不生成 warning、duration、projection 或 `time_mode`。
+- **K. DST unique local time PASS**：用固定 IANA/date fixtures 验证唯一 wall-clock 可解析，例如 `2026-03-08 03:30:00 America/New_York`；不得依赖机器当前 timezone 或运行日期。
+- **L. DST nonexistent local time FAIL**：固定 fixture `2026-03-08 02:30:00 America/New_York` 在任一 transport endpoint 都 FAIL；不得 shift/normalize 或静默选择 offset。
+- **M. DST ambiguous local time FAIL**：固定 fixture `2026-11-01 01:30:00 America/New_York` 在任一 endpoint 都 FAIL；不得默认 `fold=0`/`fold=1`，schema 不含 fold/explicit offset，direct Python `time(..., fold=0/1)` 也都不能绕过拒绝。
+- **N. Equal absolute instant FAIL**：例如冬季 `10:00:00 Europe/London` departure 与同日 `18:00:00 Asia/Shanghai` arrival 表示相同 instant，必须 FAIL。
+- **O. Cross-timezone clock appears earlier but instant later PASS**：例如同日 `10:00:00 Asia/Shanghai` departure、`09:00:00 Europe/London` arrival，unique-resolved arrival instant later，必须 PASS。
+- **P. Clock appears later but instant earlier FAIL**：例如同日 `10:00:00 Europe/London` departure、`17:00:00 Asia/Shanghai` arrival，local clock later但 arrival instant earlier，必须 FAIL。
+- **Q. Lodging same-day wall-clock rule**：同日 `check_out_time > check_in_time` PASS；equal 与 earlier FAIL。
+- **R. Lodging cross-date rule**：checkout date later 无条件通过 time comparison layer，包括次日相同或更早 clock；checkout date earlier FAIL。不得加入 lodging timezone、instant/DST 或 duration。
+- **S. No public partial production union**：production exports/symbols 不存在 `EventDetails`、`TripEventDetails`、`ManualDetails` 或其他公共 four-branch union；若 discriminator 测试使用 `TypeAdapter`，只能 test-local。完整 13-branch union 测试只属于 05C。
+- **T. JSON round-trip with canonical nulls**：四个 models 都覆盖 omitted input → model → full canonical JSON dump with all optional null keys → validate，以及 explicit-null input 的同路径；两条路径的 domain values 与 canonical dumps 相同。Pydantic 可以保留不同的 `model_fields_set` 或等价 internal provenance；测试不要求其相等、为空、被删除或被归一化，只要求它不影响 canonical business semantics。
+- **U. No time/provider/raw payload**：逐项拒绝 `time_mode`、duration、provider fields、provider/raw payload、carrier/operator、address、URL、`reservation_status`、`confirmation_number`、`room_number` 与其他矩阵外字段；details JSON 只含 A 中 frozen surface。
+
+所有 05B date/time tests 必须复用 committed 05A `LocalDate`、`LocalTime`、`IanaTimezone`，并保留 exact `HH:MM:SS`、second precision、no offset、no fractional seconds。DST/zone fixtures 必须写死 calendar date 与 IANA zone，测试进程 timezone、当前日期或夏令时状态不得影响结果。
+
+#### 05C/05D later model coverage
+
+- 05C 为全部 activity、全部 dining 和 other/other 建立最小合法手工 fixture；每个 subtype 的 concrete 选填字段可规范化往返并复用 05A common fields/primitives。九个 models 全部通过后，才与 05B 四个 models 组成完整 13-branch strict discriminated union并覆盖每个 discriminator；不得遗留或公开 05B partial union。
 - Canonical title 按 PRODUCT_SPEC 映射：transport 使用 origin/destination/service facts，lodging/activity/dining/other 使用各自 `name` identifying fact；title 只由后续 service 形成。持久化和往返不得出现可独立编辑的第二份 title、price、日期时间、地点或 reservation truth。
-- Concrete details 额外字段与 category/subtype/details kind mismatch 被拒绝；details 不复制 common notes、price/currency 或 Place relationships。
+- 05C concrete details 额外字段与 category/subtype/details kind mismatch 被拒绝；details 不复制 common notes、price/currency 或 Place relationships。
 - `duration_minutes` 使用正整数并覆盖 0、负数和非整数边界；`reservation_status` 只接受 `not_required`、`not_reserved`、`confirmed`。
-- 日期、时间、跨午夜和 IANA timezone 的合法与非法组合；Lodging chronology 以当地 wall-clock datetime 在后端验证：同日 checkout 严格更晚可用，相等或更早拒绝；次日/多日可用；checkout date 较早拒绝；direct API 与 update 都不能依赖 frontend 校验。
-- 后端推导 `time_mode` 的完整真值表：transport/lodging 为 `fixed`；activity/dining 只有 `reservation_status=confirmed` 且有明确时间时为 `fixed`；activity/dining/other 有时间但非硬预约时为 `suggested`；无时间为 `flexible`。Event input 不接受用户提供值。
+- 05D 后端推导 `time_mode` 的完整真值表：transport/lodging 为 `fixed`；activity/dining 只有 `reservation_status=confirmed` 且有明确时间时为 `fixed`；activity/dining/other 有时间但非硬预约时为 `suggested`；无时间为 `flexible`。Event input 不接受用户提供值。
 
 ### Projection engine
 

@@ -2,10 +2,10 @@
 
 ## 文档信息
 
-- 状态：执行中；M0、M1、M2 与 M2.5 planning/review gate 已冻结，M2.5-02、03、04A、04B 已完成并提交
+- 状态：执行中；M0、M1、M2 与 M2.5 planning/review gate 已冻结，M2.5-02、03、04A、04B、05A 已完成并提交
 - 对应需求源：`docs/PRODUCT_SPEC.md` 1.1
-- 日期：2026-08-10
-- 当前阶段：M2.5 当前代码基线为 `58c5d89 feat: add immutable projection link constraints`；下一 implementation unit 是 M2.5-05A Common Event model，05A implementation 尚未开始；M3 尚未开始
+- 日期：2026-08-12
+- 当前阶段：M2.5 当前代码基线为 `e04873f feat: add common event domain models`；正在进行 pre-05B docs-only contract repair，05B implementation 尚未开始；冻结顺序仍为 05B、05C、05D，M3 尚未开始
 - 适用范围：Iteration 1
 
 ## 范围摘要
@@ -142,7 +142,7 @@ M11 的 P0 种子子集只包含当时已有模型可表达的 Trip、Day、Plac
 ## M2.5：Manual-first TripEvent 与 AMap Place
 
 1. **目标**：在不开始 M3 排序能力的前提下，引入 manual-first `TripEvent`、daily projections、category/subtype wizard、后端推导的兼容 `time_mode`，以及 AMap 地点搜索、选择、Place 创建或复用和 manual fallback。
-2. **状态**：planning/review gate 已通过并冻结；唯一详细可执行计划为 `docs/PLAN_M2_5.md`。M2.5-01 已冻结于 `81abb9f`，02、03、04A、04B 已完成并分别提交；当前代码基线为 `58c5d89`，下一 implementation unit 为 05A，且 05A implementation 尚未开始。冻结 decomposition 继续保持 `05A → 05B → 05C → 05D`，不得合并。
+2. **状态**：planning/review gate 已通过并冻结；唯一详细可执行计划为 `docs/PLAN_M2_5.md`。M2.5-01 已冻结于 `81abb9f`，02、03、04A、04B 已完成并分别提交，05A 已提交为 `e04873f`。当前只进行 pre-05B docs-only contract repair，05B implementation 尚未开始；冻结 decomposition 继续保持 `05A → 05B → 05C → 05D`，下一代码单元只能是 05B，不得合并或提前开始 05C/05D。
 3. **前置依赖**：M2 冻结；`0001_core_schema.sql`、M1/M2 API 和 legacy item 合同保持兼容。
 4. **范围内功能**：全部 category/subtype 的手工创建、编辑和删除；Event 原子管理一个或多个 projection；同日/跨日 transport 与 lodging 投影；Place provider metadata；AMap 与 manual；legacy/Event 共存；移动端投影 review 和 Today 集成。
 5. **明确不做**：Flight/Train/Ferry 自动识别、transport provider adapter 或 lookup API、fake provider infrastructure、管理员 Dashboard、Google 请求、任意位置插入、排序、拖动、手工跨日期移动、地图、每日备注和备选池。
@@ -467,7 +467,7 @@ P0 最小版本只需完成 P0 检查点范围，但不能声称完整 Iteration
 
 ### 阻塞性问题
 
-- 初始计划建立时原计划文件不存在，该历史问题已解决；M2.5 planning/review gate 已于 `81abb9f` 通过并冻结。02—04B 已提交，当前没有“整份 M2.5 计划尚未 review、不得开始代码”的阻断；05A 仍须遵守自己的 docs contract、implementation、review、verify 和用户 commit gate。
+- 初始计划建立时原计划文件不存在，该历史问题已解决；M2.5 planning/review gate 已于 `81abb9f` 通过并冻结。02—04B 与 05A 已提交。首次 05B Frozen Contract Audit 因五个 requirements ambiguity 正确 STOP；当前只修复该合同，adversarial docs review 与用户提交完成前不得开始 05B implementation。
 - P0 路径包含 M11，但完整 M11 的备选数据依赖 P1 的 M9。已拆成 M11-P0 种子检查点和 M11 完整验收，且明确前者不能宣告里程碑或 Iteration 1 完成。
 - 正式云南行程及人工核实坐标不在仓库中。M11 明确以取得输入为前置条件，禁止推断和编造。
 - 非空库导入若允许替换或合并会直接威胁生产数据。M6 锁定为空库导入，拒绝非空库。
@@ -525,7 +525,7 @@ P0 最小版本只需完成 P0 检查点范围，但不能声称完整 Iteration
 
 - [x] 已对应 PRODUCT_SPEC 1.1，并把跨版本归属下沉到 ROADMAP。
 - [x] 未把真实路线、图片、PWA、离线、当前位置或回收站混入 Iteration 1。
-- [x] M0—M12 保留原计划结构；M2.5 subtype 字段合同只在 PRODUCT_SPEC 维护，session 级执行步骤只在 `PLAN_M2_5.md` 维护。
+- [x] M0—M12 保留原计划结构；`PRODUCT_SPEC.md` 负责产品级 business facts 与 product behavior，`PLAN_M2_5.md` 负责当前 milestone 的 exact implementation/storage-facing contract（包括 exact matrices、requiredness/nullability、lexical/length、chronology/DST、canonical details shape 与 publication boundary），`DECISIONS.md` 记录 frozen decisions/supersession，`TEST_PLAN.md` 提供 durable verification；session 级执行步骤仍只在 `PLAN_M2_5.md` 维护。
 - [x] M2 提供首个可运行、可持久化手机纵向闭环。
 - [x] M2.5 与 M3 的尾部追加/任意排序边界清楚，M4 不允许单独移动 multi-role projection。
 - [x] Flight/Train/Ferry 自动识别和管理员 Dashboard 未进入 M2.5 gate。
