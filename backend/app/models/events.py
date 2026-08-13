@@ -4,7 +4,7 @@ import re
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -255,6 +255,29 @@ CurrencyCode = Annotated[
 _StrictString = Annotated[str, BeforeValidator(_require_string)]
 
 
+def _validate_business_string(value: object) -> str:
+    text = _require_string(value)
+    if not text or text.isspace():
+        raise ValueError("business string must contain a non-whitespace character")
+    return text
+
+
+_ShortBusinessString = Annotated[
+    str,
+    BeforeValidator(_validate_business_string),
+    StringConstraints(max_length=256),
+]
+_InstructionsBusinessString = Annotated[
+    str,
+    BeforeValidator(_validate_business_string),
+    StringConstraints(max_length=2000),
+]
+_FlightKind = Annotated[Literal["flight"], BeforeValidator(_require_string)]
+_TrainKind = Annotated[Literal["train"], BeforeValidator(_require_string)]
+_FerryKind = Annotated[Literal["ferry"], BeforeValidator(_require_string)]
+_LodgingKind = Annotated[Literal["lodging"], BeforeValidator(_require_string)]
+
+
 def _validate_persisted_title(value: object) -> str:
     title = _require_string(value)
     if not title.strip(" "):
@@ -366,4 +389,135 @@ class CommonEventPersisted(TimestampedApiModel):
     @model_validator(mode="after")
     def price_and_currency_must_be_paired(self) -> Self:
         _validate_price_currency_pair(self.price_amount, self.currency)
+        return self
+
+
+def _resolve_unique_local_instant(
+    local_date: date,
+    local_time: time,
+    timezone_name: str,
+) -> int:
+    """Resolve one wall-clock endpoint without trusting an input ``time.fold``."""
+    naive_local = datetime(
+        local_date.year,
+        local_date.month,
+        local_date.day,
+        local_time.hour,
+        local_time.minute,
+        local_time.second,
+    )
+    try:
+        timezone = ZoneInfo(timezone_name)
+        fold_zero_offset = naive_local.replace(
+            tzinfo=timezone,
+            fold=0,
+        ).utcoffset()
+        fold_one_offset = naive_local.replace(
+            tzinfo=timezone,
+            fold=1,
+        ).utcoffset()
+    except (OSError, OverflowError, ValueError, ZoneInfoNotFoundError) as error:
+        raise ValueError("local time could not be resolved in timezone") from error
+
+    if fold_zero_offset is None or fold_one_offset is None:
+        raise ValueError("local time could not be resolved in timezone")
+    if fold_zero_offset < fold_one_offset:
+        raise ValueError("local time is nonexistent in timezone")
+    if fold_zero_offset > fold_one_offset:
+        raise ValueError("local time is ambiguous in timezone")
+
+    seconds_per_day = 24 * 60 * 60
+    local_scalar = (
+        (local_date.toordinal() - 1) * seconds_per_day
+        + local_time.hour * 60 * 60
+        + local_time.minute * 60
+        + local_time.second
+    )
+    offset_seconds = (
+        fold_zero_offset.days * seconds_per_day + fold_zero_offset.seconds
+    )
+    return local_scalar - offset_seconds
+
+
+class _TransportDetailsBase(ApiModel):
+    origin_name: _ShortBusinessString
+    destination_name: _ShortBusinessString
+    departure_date: LocalDate
+    departure_time: LocalTime
+    arrival_date: LocalDate
+    arrival_time: LocalTime
+    origin_timezone: IanaTimezone | None = None
+    destination_timezone: IanaTimezone | None = None
+    booking_reference: _ShortBusinessString | None = None
+
+    @model_validator(mode="after")
+    def transport_schedule_must_be_chronological(self) -> Self:
+        if self.arrival_date < self.departure_date:
+            raise ValueError("arrival_date must not be earlier than departure_date")
+
+        if self.origin_timezone is None or self.destination_timezone is None:
+            return self
+
+        departure_instant = _resolve_unique_local_instant(
+            self.departure_date,
+            self.departure_time,
+            self.origin_timezone,
+        )
+        arrival_instant = _resolve_unique_local_instant(
+            self.arrival_date,
+            self.arrival_time,
+            self.destination_timezone,
+        )
+        if arrival_instant <= departure_instant:
+            raise ValueError("arrival instant must be later than departure instant")
+        return self
+
+
+class FlightDetails(_TransportDetailsBase):
+    kind: _FlightKind
+    flight_number: _ShortBusinessString
+    origin_terminal: _ShortBusinessString | None = None
+    destination_terminal: _ShortBusinessString | None = None
+    gate: _ShortBusinessString | None = None
+    seat: _ShortBusinessString | None = None
+    cabin: _ShortBusinessString | None = None
+
+
+class TrainDetails(_TransportDetailsBase):
+    kind: _TrainKind
+    train_number: _ShortBusinessString
+    carriage: _ShortBusinessString | None = None
+    seat: _ShortBusinessString | None = None
+    ticket_gate: _ShortBusinessString | None = None
+
+
+class FerryDetails(_TransportDetailsBase):
+    kind: _FerryKind
+    service_or_route: _ShortBusinessString
+    seat_or_cabin: _ShortBusinessString | None = None
+
+
+class LodgingDetails(ApiModel):
+    kind: _LodgingKind
+    name: _ShortBusinessString
+    check_in_date: LocalDate
+    check_in_time: LocalTime
+    check_out_date: LocalDate
+    check_out_time: LocalTime
+    room_type: _ShortBusinessString | None = None
+    booking_reference: _ShortBusinessString | None = None
+    phone: _ShortBusinessString | None = None
+    check_in_instructions: _InstructionsBusinessString | None = None
+
+    @model_validator(mode="after")
+    def lodging_schedule_must_be_chronological(self) -> Self:
+        if self.check_out_date < self.check_in_date:
+            raise ValueError("check_out_date must not be earlier than check_in_date")
+        if (
+            self.check_out_date == self.check_in_date
+            and self.check_out_time <= self.check_in_time
+        ):
+            raise ValueError(
+                "same-day check_out_time must be later than check_in_time"
+            )
         return self
