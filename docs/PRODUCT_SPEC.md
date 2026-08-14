@@ -5,7 +5,7 @@
 - 产品名称：TripTrack — 私人旅行行程助手
 - 文档状态：正式需求源
 - 当前版本：1.1
-- 最后更新时间：2026-08-12
+- 最后更新时间：2026-08-14
 - 当前首个使用场景：2026 年昆明与大理家庭旅行
 
 本文件是后续设计、实施和验收的需求基准。发生冲突时，应暂停实施并先澄清或修订本文件。
@@ -188,7 +188,7 @@ M2 既有 item 不自动转换或推断为 `TripEvent`，其 `event_id` 保持�
 
 - transport：`fixed`。
 - lodging 的 check-in 和 check-out：`fixed`。
-- activity 或 dining 的 `reservation_status=confirmed` 且有具体时间：`fixed`。
+- activity 或 dining 的 `reservation_status=reserved` 且有具体时间：`fixed`。
 - activity、dining 或 other 有时间但不是硬预约：`suggested`。
 - 没有时间：`flexible`。
 
@@ -202,9 +202,13 @@ M2.5 的一级 category 与稳定机器 subtype 为：
 - `dining`：`breakfast`、`lunch`、`dinner`、`cafe`、`other_dining`。
 - `other`：`other`。
 
-Subtype 是不随界面语言变化的机器值。`reservation_status` 只允许 `not_required`、`not_reserved`、`confirmed`。下列矩阵是 M2.5 产品级 category/subtype 业务事实的唯一需求源；后续计划、模型、表单和测试必须保持一致。05B concrete details 的 exact storage matrices 由 `PLAN_M2_5.md` 在不增加产品事实的前提下规范化列出。
+Subtype 是不随界面语言变化的机器值。Activity 与 dining 的 `reservation_status` 只允许 `not_required`、`recommended`、`required`、`reserved`。`reservation_details` 非空时必须同时提供 `reservation_status`；反向不要求，四种 status 都可以没有 details，`not_required` 也可以附带例如 walk-in 说明。下列矩阵是 M2.5 产品级 category/subtype 业务事实的唯一需求源；后续计划、模型、表单和测试必须保持一致。05B 与 05C concrete details 的 exact storage matrices 由 `PLAN_M2_5.md` 在不增加产品事实的前提下规范化列出。
 
 05B schema v1 的每个 concrete details object 都有 required、non-null、exact subtype token 的 `kind`。其 optional fields 可以 omitted 或显式 JSON `null`，二者没有业务差异；canonical JSON 保留完整字段 surface，并把空值写为 `null`。05B 保留的 business strings 使用 strict、nonblank Unicode string 语义并原样保存：普通短字段最多 256 Unicode code points，`check_in_instructions` 最多 2000；详细边界见 `PLAN_M2_5.md` 与 D-038。
+
+05C schema v1 的九个 activity/dining/other subtype 都以必填 `name` 作为 title-identifying business fact，并复用 details-v1 的 strict、nonblank、原值保留字符串语义；`name` 最多 256 Unicode code points。`reservation_details` 与 `recommended_dishes` 都是最多 2000 Unicode code points 的 free-form text，不是 list、object、booking confirmation 或结构化 menu。`duration_minutes` 若存在必须是正整数。05C 的 `date` 与可选 local time/duration 只是 canonical business facts；本阶段不增加 timezone、DST/chronology、duration-derived end time 或跨午夜推断。
+
+完整 details domain 由 13 个 exact subtype branches 组成，并在 05C 以唯一公共类型 `EventDetails` 表达。它只组合经验证的 concrete details，不是 Event common + details envelope，也没有 unknown-kind fallback；`other` 是精确 subtype，不是 catch-all。
 
 #### `transport / flight`
 
@@ -247,6 +251,8 @@ Subtype 是不随界面语言变化的机器值。`reservation_status` 只允许
 - 必填：`name`、`date`。
 - 选填：`primary_place_id`、`time`、`duration_minutes`、`price_amount`、`currency`、`notes`。
 - `name` 是用户提供的 identifying fact，服务端据此形成 canonical `title`；`date` 是 projection Day anchor，不得省略。
+
+Activity 与 dining 的 `reservation_details` 是当前 reservation state 的自由文本补充，`recommended_dishes` 是 dining 自由文本；M2.5 不把二者解析为 list 或 object，也不由 status 推导 booking confirmation。Activity、dining 与 other 的日期、当地时间和 duration 不建立 ordering、timezone 或 end-time 合同；这些 details 本身不生成 projection 或 `time_mode`。
 
 上述合同不包含 provider 自动查询字段。未来交通自动结果只能预填同一合同中允许用户提供的业务事实；canonical `title`、版本和其他 service-owned metadata 仍不可由客户端直接编辑。不保存完整 provider raw response。
 
