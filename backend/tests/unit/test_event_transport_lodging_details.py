@@ -4,6 +4,7 @@ import inspect
 import json
 import types
 import typing
+from collections import UserString
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
@@ -14,16 +15,26 @@ from pydantic import BaseModel, ValidationError
 import app.models.events as events_module
 from app.models.core import ApiModel
 from app.models.events import (
+    AttractionDetails,
+    BreakfastDetails,
+    CafeDetails,
+    CheckInSpotDetails,
+    DinnerDetails,
+    EventDetails,
+    ExperienceDetails,
     FerryDetails,
     FlightDetails,
     LodgingDetails,
+    LunchDetails,
+    OtherDetails,
+    OtherDiningDetails,
     TrainDetails,
 )
 
 PayloadFactory = Callable[[], dict[str, object]]
 DetailsModel = type[ApiModel]
 
-PUBLIC_PYDANTIC_MODEL_NAMES = frozenset(
+REQUIRED_05A_05B_PYDANTIC_MODEL_NAMES = frozenset(
     {
         "CommonEventCreate",
         "CommonEventUpdate",
@@ -34,8 +45,22 @@ PUBLIC_PYDANTIC_MODEL_NAMES = frozenset(
         "LodgingDetails",
     }
 )
-TRANSPORT_LODGING_MODEL_TYPES = frozenset(
-    {FlightDetails, TrainDetails, FerryDetails, LodgingDetails}
+EVENT_DETAILS_MODEL_TYPES = frozenset(
+    {
+        FlightDetails,
+        TrainDetails,
+        FerryDetails,
+        LodgingDetails,
+        AttractionDetails,
+        CheckInSpotDetails,
+        ExperienceDetails,
+        BreakfastDetails,
+        LunchDetails,
+        DinnerDetails,
+        CafeDetails,
+        OtherDiningDetails,
+        OtherDetails,
+    }
 )
 
 FLIGHT_REQUIRED_FIELDS = frozenset(
@@ -440,32 +465,35 @@ def _independent_local_mapping_count(
     return len(instants)
 
 
-def _details_models_in_type(
-    value: object,
-    seen: set[int] | None = None,
-) -> set[type[ApiModel]]:
-    if seen is None:
-        seen = set()
-    if id(value) in seen:
-        return set()
-    seen.add(id(value))
-
-    if inspect.isclass(value) and value in TRANSPORT_LODGING_MODEL_TYPES:
-        return {value}
-    if isinstance(value, typing.TypeAliasType):
-        return _details_models_in_type(value.__value__, seen)
-
-    origin = typing.get_origin(value)
-    if origin is typing.Annotated:
-        arguments = typing.get_args(value)
-        return _details_models_in_type(arguments[0], seen) if arguments else set()
-    models: set[type[ApiModel]] = set()
-    for argument in typing.get_args(value):
-        models.update(_details_models_in_type(argument, seen))
-    return models
+def _unwrap_transparent_type(value: object) -> object:
+    seen: set[int] = set()
+    current = value
+    while id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, typing.TypeAliasType):
+            current = current.__value__
+            continue
+        if typing.get_origin(current) is typing.Annotated:
+            arguments = typing.get_args(current)
+            if arguments:
+                current = arguments[0]
+                continue
+        break
+    return current
 
 
-def _contains_four_branch_details_union(
+def _is_details_union_node(value: object) -> bool:
+    node = _unwrap_transparent_type(value)
+    if typing.get_origin(node) not in (typing.Union, types.UnionType):
+        return False
+    return any(
+        inspect.isclass(direct) and direct in EVENT_DETAILS_MODEL_TYPES
+        for alternative in typing.get_args(node)
+        for direct in (_unwrap_transparent_type(alternative),)
+    )
+
+
+def _contains_details_union_node(
     value: object,
     seen: set[int] | None = None,
 ) -> bool:
@@ -475,23 +503,12 @@ def _contains_four_branch_details_union(
         return False
     seen.add(id(value))
 
-    if isinstance(value, typing.TypeAliasType):
-        return _contains_four_branch_details_union(value.__value__, seen)
-
-    origin = typing.get_origin(value)
-    if origin is typing.Annotated:
-        arguments = typing.get_args(value)
-        return bool(arguments) and _contains_four_branch_details_union(
-            arguments[0],
-            seen,
-        )
-    if origin in (typing.Union, types.UnionType) and (
-        _details_models_in_type(value) >= TRANSPORT_LODGING_MODEL_TYPES
-    ):
+    node = _unwrap_transparent_type(value)
+    if _is_details_union_node(node):
         return True
     return any(
-        _contains_four_branch_details_union(argument, seen)
-        for argument in typing.get_args(value)
+        _contains_details_union_node(argument, seen)
+        for argument in typing.get_args(node)
     )
 
 
@@ -720,6 +737,36 @@ def test_kind_is_required_exact_literal_without_coercion_or_normalization(
         model_type.model_validate(payload)
 
     _assert_error(exc_info, ("kind",), only_error=True)
+
+
+@pytest.mark.parametrize(
+    ("name", "model_type", "payload_factory", "expected_kind"),
+    KIND_CASES,
+    ids=("flight", "train", "ferry", "lodging"),
+)
+def test_each_kind_rejects_equality_compatible_non_string(
+    name: str,
+    model_type: DetailsModel,
+    payload_factory: PayloadFactory,
+    expected_kind: str,
+) -> None:
+    del name
+    disguised_kind = UserString(expected_kind)
+    assert disguised_kind == expected_kind
+    assert not isinstance(disguised_kind, str)
+    payload = payload_factory()
+    payload["kind"] = disguised_kind
+
+    with pytest.raises(ValidationError) as exc_info:
+        model_type.model_validate(payload)
+
+    _assert_error(
+        exc_info,
+        (),
+        error_type="value_error",
+        message_fragment="value must be a string",
+        only_error=True,
+    )
 
 
 @pytest.mark.parametrize(
@@ -1171,7 +1218,7 @@ def test_lodging_has_no_timezone_dst_or_duration_surface() -> None:
         )
 
 
-def test_public_pydantic_model_surface_is_exact_and_test_owned() -> None:
+def test_05a_and_05b_public_pydantic_models_remain_published() -> None:
     actual_names = {
         name
         for name, value in vars(events_module).items()
@@ -1181,7 +1228,7 @@ def test_public_pydantic_model_surface_is_exact_and_test_owned() -> None:
         and value.__module__ == events_module.__name__
     }
 
-    assert actual_names == PUBLIC_PYDANTIC_MODEL_NAMES
+    assert actual_names >= REQUIRED_05A_05B_PYDANTIC_MODEL_NAMES
 
 
 FOUR_BRANCH_PEP604_UNION = (
@@ -1201,6 +1248,18 @@ FOUR_BRANCH_NAMED_ALIAS = typing.TypeAliasType(
     "SyntheticDetailsAlias",
     FOUR_BRANCH_ANNOTATED_UNION,
 )
+NINE_BRANCH_05C_UNION = (
+    AttractionDetails
+    | CheckInSpotDetails
+    | ExperienceDetails
+    | BreakfastDetails
+    | LunchDetails
+    | DinnerDetails
+    | CafeDetails
+    | OtherDiningDetails
+    | OtherDetails
+)
+SECONDARY_THIRTEEN_BRANCH_UNION = FOUR_BRANCH_PEP604_UNION | NINE_BRANCH_05C_UNION
 
 
 @pytest.mark.parametrize(
@@ -1219,18 +1278,28 @@ FOUR_BRANCH_NAMED_ALIAS = typing.TypeAliasType(
             tuple[str, list[FOUR_BRANCH_PEP604_UNION]],
             id="nested-tuple-list-wrapper",
         ),
+        pytest.param(FlightDetails | TrainDetails, id="two-model-partial"),
+        pytest.param(FlightDetails | None, id="optional-details"),
+        pytest.param(FlightDetails | str, id="mixed-details-string"),
+        pytest.param(NINE_BRANCH_05C_UNION, id="nine-model-05c-union"),
+        pytest.param(
+            SECONDARY_THIRTEEN_BRANCH_UNION,
+            id="secondary-thirteen-union",
+        ),
+        pytest.param(list[EventDetails], id="wrapped-canonical-event-details"),
     ),
 )
 def test_partial_union_detector_finds_four_branch_union_at_any_type_depth(
     type_expression: object,
 ) -> None:
-    assert _contains_four_branch_details_union(type_expression)
+    assert _contains_details_union_node(type_expression)
 
 
 @pytest.mark.parametrize(
     "type_expression",
     (
         pytest.param(str | None, id="unrelated-union"),
+        pytest.param(int | str, id="unrelated-two-type-union"),
         pytest.param(list[str | None], id="wrapped-unrelated-union"),
         pytest.param(
             typing.Annotated[list[str | None], "unrelated metadata"],
@@ -1241,22 +1310,28 @@ def test_partial_union_detector_finds_four_branch_union_at_any_type_depth(
             id="four-model-non-union-tuple",
         ),
         pytest.param(
-            FlightDetails | TrainDetails | FerryDetails,
-            id="three-model-union",
+            list[FlightDetails],
+            id="single-model-list",
+        ),
+        pytest.param(
+            dict[str, TrainDetails],
+            id="single-model-dict",
         ),
     ),
 )
 def test_partial_union_detector_avoids_unrelated_or_non_union_false_positives(
     type_expression: object,
 ) -> None:
-    assert not _contains_four_branch_details_union(type_expression)
+    assert not _contains_details_union_node(type_expression)
 
 
 def test_no_public_four_branch_partial_union_is_published_under_any_name() -> None:
     offenders = {
         name
         for name, value in vars(events_module).items()
-        if not name.startswith("_") and _contains_four_branch_details_union(value)
+        if not name.startswith("_")
+        and _contains_details_union_node(value)
+        and not (name == "EventDetails" and value is EventDetails)
     }
 
     assert offenders == set()

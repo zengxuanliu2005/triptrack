@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import (
     BeforeValidator,
     Field,
+    ModelWrapValidatorHandler,
     PlainSerializer,
     StringConstraints,
     model_validator,
@@ -267,15 +269,20 @@ _ShortBusinessString = Annotated[
     BeforeValidator(_validate_business_string),
     StringConstraints(max_length=256),
 ]
-_InstructionsBusinessString = Annotated[
+_LongBusinessString = Annotated[
     str,
     BeforeValidator(_validate_business_string),
     StringConstraints(max_length=2000),
 ]
-_FlightKind = Annotated[Literal["flight"], BeforeValidator(_require_string)]
-_TrainKind = Annotated[Literal["train"], BeforeValidator(_require_string)]
-_FerryKind = Annotated[Literal["ferry"], BeforeValidator(_require_string)]
-_LodgingKind = Annotated[Literal["lodging"], BeforeValidator(_require_string)]
+_ReservationStatus = Annotated[
+    Literal[
+        "not_required",
+        "recommended",
+        "required",
+        "reserved",
+    ],
+    BeforeValidator(_require_string),
+]
 
 
 def _validate_persisted_title(value: object) -> str:
@@ -439,7 +446,21 @@ def _resolve_unique_local_instant(
     return local_scalar - offset_seconds
 
 
-class _TransportDetailsBase(ApiModel):
+class _StrictKindDetailsBase(ApiModel):
+    @model_validator(mode="wrap")
+    @classmethod
+    def raw_kind_must_be_a_string(
+        cls,
+        value: object,
+        handler: ModelWrapValidatorHandler[Self],
+    ) -> Self:
+        model = handler(value)
+        if isinstance(value, Mapping) and "kind" in value:
+            _require_string(value["kind"])
+        return model
+
+
+class _TransportDetailsBase(_StrictKindDetailsBase):
     origin_name: _ShortBusinessString
     destination_name: _ShortBusinessString
     departure_date: LocalDate
@@ -474,7 +495,7 @@ class _TransportDetailsBase(ApiModel):
 
 
 class FlightDetails(_TransportDetailsBase):
-    kind: _FlightKind
+    kind: Literal["flight"]
     flight_number: _ShortBusinessString
     origin_terminal: _ShortBusinessString | None = None
     destination_terminal: _ShortBusinessString | None = None
@@ -484,7 +505,7 @@ class FlightDetails(_TransportDetailsBase):
 
 
 class TrainDetails(_TransportDetailsBase):
-    kind: _TrainKind
+    kind: Literal["train"]
     train_number: _ShortBusinessString
     carriage: _ShortBusinessString | None = None
     seat: _ShortBusinessString | None = None
@@ -492,13 +513,13 @@ class TrainDetails(_TransportDetailsBase):
 
 
 class FerryDetails(_TransportDetailsBase):
-    kind: _FerryKind
+    kind: Literal["ferry"]
     service_or_route: _ShortBusinessString
     seat_or_cabin: _ShortBusinessString | None = None
 
 
-class LodgingDetails(ApiModel):
-    kind: _LodgingKind
+class LodgingDetails(_StrictKindDetailsBase):
+    kind: Literal["lodging"]
     name: _ShortBusinessString
     check_in_date: LocalDate
     check_in_time: LocalTime
@@ -507,7 +528,7 @@ class LodgingDetails(ApiModel):
     room_type: _ShortBusinessString | None = None
     booking_reference: _ShortBusinessString | None = None
     phone: _ShortBusinessString | None = None
-    check_in_instructions: _InstructionsBusinessString | None = None
+    check_in_instructions: _LongBusinessString | None = None
 
     @model_validator(mode="after")
     def lodging_schedule_must_be_chronological(self) -> Self:
@@ -521,3 +542,85 @@ class LodgingDetails(ApiModel):
                 "same-day check_out_time must be later than check_in_time"
             )
         return self
+
+
+class _ReservationCapableDetailsBase(_StrictKindDetailsBase):
+    name: _ShortBusinessString
+    date: LocalDate
+    arrival_time: LocalTime | None = None
+    reservation_status: _ReservationStatus | None = None
+    reservation_details: _LongBusinessString | None = None
+
+    @model_validator(mode="after")
+    def reservation_details_require_status(self) -> Self:
+        if self.reservation_details is not None and self.reservation_status is None:
+            raise ValueError(
+                "reservation_status is required when reservation_details is provided"
+            )
+        return self
+
+
+class _ActivityDetailsBase(_ReservationCapableDetailsBase):
+    duration_minutes: _PositiveInteger | None = None
+
+
+class AttractionDetails(_ActivityDetailsBase):
+    kind: Literal["attraction"]
+
+
+class CheckInSpotDetails(_ActivityDetailsBase):
+    kind: Literal["check_in_spot"]
+
+
+class ExperienceDetails(_ActivityDetailsBase):
+    kind: Literal["experience"]
+
+
+class _DiningDetailsBase(_ReservationCapableDetailsBase):
+    recommended_dishes: _LongBusinessString | None = None
+
+
+class BreakfastDetails(_DiningDetailsBase):
+    kind: Literal["breakfast"]
+
+
+class LunchDetails(_DiningDetailsBase):
+    kind: Literal["lunch"]
+
+
+class DinnerDetails(_DiningDetailsBase):
+    kind: Literal["dinner"]
+
+
+class CafeDetails(_DiningDetailsBase):
+    kind: Literal["cafe"]
+
+
+class OtherDiningDetails(_DiningDetailsBase):
+    kind: Literal["other_dining"]
+
+
+class OtherDetails(_StrictKindDetailsBase):
+    kind: Literal["other"]
+    name: _ShortBusinessString
+    date: LocalDate
+    time: LocalTime | None = None
+    duration_minutes: _PositiveInteger | None = None
+
+
+EventDetails = Annotated[
+    FlightDetails
+    | TrainDetails
+    | FerryDetails
+    | LodgingDetails
+    | AttractionDetails
+    | CheckInSpotDetails
+    | ExperienceDetails
+    | BreakfastDetails
+    | LunchDetails
+    | DinnerDetails
+    | CafeDetails
+    | OtherDiningDetails
+    | OtherDetails,
+    Field(discriminator="kind"),
+]
