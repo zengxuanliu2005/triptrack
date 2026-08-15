@@ -1,7 +1,7 @@
 # TripTrack 项目状态
 
 - 当前日期：2026-08-15
-- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5 planning/review gate、02、03、04A、04B、05A、pre-05B contract repair、05B 与 pre-05C contract repair 已提交。M2.5-05C implementation、formal adversarial review、P1 strict-token finding closure、narrow re-review 与 full verify 均已完成；当前等待用户手动 commit/push。M2.5-05D **NOT STARTED**。
+- 当前阶段：Iteration 1 — M0、M1、M2 已完成并冻结；M2.5 planning/review gate、02、03、04A、04B、05A、pre-05B contract repair、05B、pre-05C contract repair 与 05C 均已提交。05C 已正式 commit/push 为 `3e5b57677b04495bfea6eae6561723ef837c7191 feat: add activity dining and other event details`。首次 M2.5-05D Frozen Contract Audit 已以 `Ready to implement — NO` 正确 STOP；当前只进行 pre-05D docs-only contract repair，05D implementation **NOT STARTED**。
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
 - M2.5-01 planning 冻结提交：`81abb9f`
@@ -14,12 +14,12 @@
 - Pre-05B transport/lodging contract 冻结提交：`c1c232d docs: freeze 05B transport and lodging contract`
 - M2.5-05B transport/lodging details 冻结提交：`34c28aa7533071034d132701ee990af35d30ac33 feat: add transport and lodging event details`
 - Pre-05C activity/dining/other 与 `EventDetails` contract 冻结提交：`f570b81bc276247a3e5ac9c7c641ef73b391ba2f docs: freeze 05C details and EventDetails contract`
-- M2.5-05C implementation baseline、当前 local HEAD 与 `origin/iteration-1`：`f570b81bc276247a3e5ac9c7c641ef73b391ba2f`
+- M2.5-05C implementation 冻结提交、当前 authoritative local HEAD 与 `origin/iteration-1`：`3e5b57677b04495bfea6eae6561723ef837c7191 feat: add activity dining and other event details`
 - M0 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
 - M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
 - M2 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
-- Git 状态摘要：M2.5-05C 的 commit-ready working tree 仅修改 `backend/app/models/events.py`、`backend/tests/unit/test_event_transport_lodging_details.py`、`docs/STATUS.md`，并新增未跟踪的 `backend/tests/unit/test_event_activity_dining_other_details.py`；没有 staged 文件，也未执行 commit/push。
-- 数据文件状态：M2.5-05C implementation、tests、review 与 verification 均为纯 domain-model/test 工作；未读取、连接、迁移或修改 production/QA 数据及 WAL/SHM sidecar，未接触 `data/`。
+- Git 状态摘要：首次 05D audit/pre-05D docs repair preflight确认 `iteration-1`、HEAD/origin均为 `3e5b57677b04495bfea6eae6561723ef837c7191`、divergence `0/0`、working tree clean。当前只有本次未提交的 docs-only contract patch，未执行 staged/commit/push。
+- 数据文件状态：05C implementation及其 verification、首次 05D audit与当前 pre-05D docs repair均未读取、连接、迁移或修改 production/QA 数据及 WAL/SHM sidecar，未接触 `data/`。
 - 冻结合同：M0、M1、M2、immutable `0001`—`0004`、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
 
 ## M2.5 当前状态
@@ -297,7 +297,7 @@
 
 ### M2.5-05C — Activity + dining + other details + complete EventDetails union
 
-- **IMPLEMENTATION COMPLETE，review PASS，full verify PASS，等待用户手动 commit/push**：05C 从 clean `iteration-1 @ f570b81bc276247a3e5ac9c7c641ef73b391ba2f` 开始；当前 HEAD 与 `origin/iteration-1` 仍为该 baseline，05C code/tests/STATUS 尚未提交。
+- **COMPLETE，review PASS，full verify PASS，已正式 commit/push**：05C 从 clean `iteration-1 @ f570b81bc276247a3e5ac9c7c641ef73b391ba2f` 开始；implementation、formal adversarial review、P1 strict-token finding closure、narrow re-review 与 full verify 完成后，由用户提交并 push 为 `3e5b57677b04495bfea6eae6561723ef837c7191 feat: add activity dining and other event details`。当前 HEAD 与 `origin/iteration-1` 均为该 commit。
 - Production 新增九个 concrete details models：`AttractionDetails`、`CheckInSpotDetails`、`ExperienceDetails`、`BreakfastDetails`、`LunchDetails`、`DinnerDetails`、`CafeDetails`、`OtherDiningDetails`、`OtherDetails`。Activity、Dining 与 Other 各自保持冻结的 exact field matrices、required/nullable boundary 与 `extra="forbid"`。
 - 唯一 public complete details alias 为 `EventDetails`；它使用 exact `kind` discriminator，并恰好包含 05B 四个与 05C 九个 concrete branches，共 13 branches。没有发布 secondary details alias、public adapter、validator singleton 或 kind→model registry。
 - 05C details 复用 05A `LocalDate`/`LocalTime`；business strings 为 strict Unicode nonblank、raw-preserving，`name` 最长 256 code points，`reservation_details`/`recommended_dishes` 最长 2000 code points。Activity/Other 的 `duration_minutes` 是 optional nullable strict positive integer且无任意上限。
@@ -325,7 +325,24 @@
   - verify warnings：无
   - `All configured verification steps passed.`
 - 最终 05C scope 仅为 `backend/app/models/events.py`、`backend/tests/unit/test_event_transport_lodging_details.py`、`backend/tests/unit/test_event_activity_dining_other_details.py` 与本 `docs/STATUS.md`。没有 migration、API、DB writer、projection、provider、frontend、dependency、lock 或 production/QA data changes；0001—0004 保持 immutable，未创建 0005。
-- M2.5-05D **NOT STARTED**。05C 未实现 time derivation、`time_mode`、projection generation、schedule mutation、Event persistence/API、title derivation、fingerprint、provider/lookup 或 frontend workflow。
+- 05C 未实现 time derivation、`time_mode`、projection generation、schedule mutation、Event persistence/API、title derivation、fingerprint、provider/lookup 或 frontend workflow；这些 exclusions 在提交后保持不变。
+
+### First M2.5-05D Frozen Contract Audit
+
+- Audit 从 clean `iteration-1 @ 3e5b57677b04495bfea6eae6561723ef837c7191` 开始；local HEAD 与 `origin/iteration-1` 完全一致、divergence `0/0`、working tree clean，0001—0004 immutable hashes全部匹配。
+- Audit 确认 05D business truth table、existing `TimeMode` 三值、no duration-derived end、no timezone/DST work、no projection descriptor generation、no persistence/mutation以及06对role/day/planned-time/place mapping的ownership基本冻结。
+- Audit 确认 implementation blockers仍为：callable module/publication surface、exact signature、validated input domain、return shape、subtype/details composition mismatch ownership、invalid runtime input/error model，以及不足以 durable锁定这些边界的 TEST_PLAN。多个合理实现会产生不兼容 public API或composition behavior。
+- Audit 结论：`Ready to implement — NO`、`Ready for docs repair — YES`。按 hard gate立即STOP且零文件变化；未开始05D implementation、06、projection、persistence/API或任何 code/test/migration修改，也未运行full verify或执行Git写操作。
+
+### Pre-05D docs-only contract repair
+
+- **CURRENT DOCS-ONLY CHECKPOINT，尚未 commit/push**：首次 formal adversarial docs review 从 actual working-tree patch 得到 P0 = 0、P1 = 0、P2 = 7 与 `FAIL — docs findings must be fixed before commit`；七项定向修复后的首次 narrow docs re-review确认 original 7 P2均 CLOSED，但发现 new P0 = 0、new P1 = 0、new P2 = 3，decision `FAIL — pre-05D docs findings remain`。当前只准备这三项new-finding fix，尚未 second narrow re-review、尚未宣称全部findings closed或review PASS，也不开始implementation。
+- Original seven findings类别为：closed exact-class/subclass input boundary、signature reflection durability、milestone-scoped public-surface review gate、foreign typed model与valid-looking raw mapping rejection fixtures、Activity/Dining midnight两条status路径，以及把不可观察的source-syntax overfreeze改为可观察presence semantics。First narrow re-review新增三项P2：mandatory STATUS closeout与two-file implementation scope冲突、Activity/Dining no-time五status矩阵不完整、subclass rejection只覆盖Flight而非13/13。
+- D-040 现冻结唯一 public callable `app.models.events.derive_time_mode`、normal positional-or-keyword且无default的exact signature、正常validated closed exact-13 details input、subclass/foreign/raw `TypeError`、existing `TimeMode` return、pure total-function contract与no common Event/no subtype mismatch boundary。
+- D-040完整重申13 subtype truth table、`None` iff semantic absence/任一valid `LocalTime` present（包括midnight）、no-time + reserved precedence、reservation text/dishes/duration irrelevance、no cross-midnight/end/timezone/DST work，并把role/Day/planned times/Place/projection identity/order/reconciliation明确留给06及后续 service；不再把具体`is not None` source syntax设为normative。
+- `PLAN_M2_5.md` 现区分05D lifecycle scope：从implementation到full verify PASS恰为`backend/app/models/events.py`与`backend/tests/unit/test_event_time_derivation.py`两份且STATUS不动；final review零finding且full verify PASS后必须做`docs/STATUS.md`-only closeout，最终commit expected scope恰为这三份，其他docs仍禁止。
+- `TEST_PLAN.md` 已从两行 high-level summary升级为durable callable/exact-signature、exact-13/full-matrix gate，包括13/13 subclass、foreign/valid-looking raw rejection、Activity `3×10`与Dining `5×10`完整time-presence×五status矩阵、Other matrix、transport timezone irrelevance、duration/cross-midnight、pure/input unchanged、no mismatch与no06 behavior。Expected values与allowed exact classes必须test-owned，不得从production mapping/union reflection生成；新增public surface exclusions由05D production-diff review而非永久module snapshot拥有。
+- 本 checkpoint 默认保持 `PRODUCT_SPEC.md` 不变，因为 active product-level truth table没有矛盾；只修改 `DECISIONS.md`、`PLAN_M2_5.md`、`PLAN_ITERATION_1.md`、`TEST_PLAN.md` 与本 `STATUS.md`。不修改code/tests/migrations/frontend/dependencies/locks，不创建0005，不运行tests/Ruff/build/full verify，也不接触production/QA data。
 
 ## M2 冻结记录
 
@@ -498,7 +515,7 @@
 
 ## 明确尚未实现
 
-- M2.5-05A Common Event Python models 已提交并冻结于 `e04873f`；05B transport/lodging concrete details 已提交并冻结于 `34c28aa`；05C activity/dining/other details 与完整 `EventDetails` 13-branch union 已完成 review/full verify，当前等待用户手动 commit/push。05D derived time mode及后续 Event API、projection engine、complete role-set state machine、projection reconciliation、`event_managed` legacy API guard、category wizard和legacy/Event mixed timeline均未实现。AMap/manual Place provider业务逻辑、API和UI仍未实现。当前没有production Event writer，也没有实际创建projections。
+- M2.5-05A Common Event Python models 已提交并冻结于 `e04873f`；05B transport/lodging concrete details 已提交并冻结于 `34c28aa`；05C activity/dining/other details 与完整 `EventDetails` 13-branch union 已提交并冻结于 `3e5b576`。05D 当前只有未提交的 docs contract repair，derived callable尚未实现；后续 Event API、projection engine、complete role-set state machine、projection reconciliation、`event_managed` legacy API guard、category wizard和legacy/Event mixed timeline均未实现。AMap/manual Place provider业务逻辑、API和UI仍未实现。当前没有production Event writer，也没有实际创建projections。
 - M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
 - 跨日期移动及两日版本校验。
 - 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
@@ -508,4 +525,4 @@
 
 ## 下一次会话唯一建议任务
 
-当前唯一下一动作是由用户手动 stage、审计、commit 并 push M2.5-05C 的 code/tests/STATUS working tree；Codex 不执行 Git 写操作。05C commit/push 完成前不开始下一 milestone；M2.5-05D 当前 **NOT STARTED**。
+当前唯一下一动作是对本次三个new P2 finding fix执行 second narrow adversarial docs re-review。只有 second narrow re-review确认 original 7维持CLOSED、new P0/P1/P2全部关闭且用户随后手动commit/push docs repair，新的clean session才可开始M2.5-05D implementation；当前未开始05D code，也不得开始06。Codex不执行Git写操作。
