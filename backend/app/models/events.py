@@ -18,7 +18,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.models.core import ApiModel, TimestampedApiModel
+from app.models.core import ApiModel, TimeMode, TimestampedApiModel
 
 
 class EventCategory(StrEnum):
@@ -624,3 +624,38 @@ EventDetails = Annotated[
     | OtherDetails,
     Field(discriminator="kind"),
 ]
+
+
+def derive_time_mode(details: EventDetails) -> TimeMode:
+    details_type = type(details)
+
+    if details_type in (
+        FlightDetails,
+        TrainDetails,
+        FerryDetails,
+        LodgingDetails,
+    ):
+        return TimeMode.FIXED
+
+    if details_type in (
+        AttractionDetails,
+        CheckInSpotDetails,
+        ExperienceDetails,
+        BreakfastDetails,
+        LunchDetails,
+        DinnerDetails,
+        CafeDetails,
+        OtherDiningDetails,
+    ):
+        if details.arrival_time is None:
+            return TimeMode.FLEXIBLE
+        if details.reservation_status == "reserved":
+            return TimeMode.FIXED
+        return TimeMode.SUGGESTED
+
+    if details_type is OtherDetails:
+        if details.time is None:
+            return TimeMode.FLEXIBLE
+        return TimeMode.SUGGESTED
+
+    raise TypeError("details must have an exact canonical EventDetails type")
