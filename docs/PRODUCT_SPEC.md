@@ -5,7 +5,7 @@
 - 产品名称：TripTrack — 私人旅行行程助手
 - 文档状态：正式需求源
 - 当前版本：1.1
-- 最后更新时间：2026-08-14
+- 最后更新时间：2026-08-25
 - 当前首个使用场景：2026 年昆明与大理家庭旅行
 
 本文件是后续设计、实施和验收的需求基准。发生冲突时，应暂停实施并先澄清或修订本文件。
@@ -262,19 +262,29 @@ Event 一旦创建成功，其 `category` 与 `subtype` 在 M2.5 和 Iteration 1
 
 M2.5 不实现 Flight、Train 或 Ferry 自动识别。只有在合法、稳定的数据 provider 经批准后，才可作为独立未来扩展分别规划；不得抓取 12306、票务网站或其他未授权网页服务。
 
-投影规则：
+投影规则（M2.5 Event-backed projections）：
 
-- 同日 transport：一个 `single` projection；`planned_start` 为出发端当地时间，`planned_end=NULL`，`place_id` 优先使用 `origin_place_id`，标题完整显示 origin → destination。到达日期/时间、destination 和两端 timezone 由 canonical Event metadata 提供给 enhanced timeline。
-- 跨日 transport：`departure` 与 `arrival` projections；两者的 `planned_start` 分别为所在端当地时间，`planned_end` 可为空，每条 projection 只表达其所在日期的当地时刻。
-- lodging：始终生成 `check_in` 与 `check_out` projections，包括同日入住退房。
-- activity、dining、other：一个 `single` projection。
-- Event 任一日期超出 Trip 范围或缺少对应 Day 时，整体拒绝，不自动扩展 Trip 日期。
-- M2.5 新 projection 只追加到对应 Day 尾部；任意位置插入和排序属于 M3。
-- 同一 Event mutation 对每个受影响 Day 的 `order_version` 至多递增一次。
+| Canonical details | 条件 | 按顺序生成的 role | Day anchor | `planned_start` | `place_id` |
+| --- | --- | --- | --- | --- | --- |
+| `flight`、`train`、`ferry` | `departure_date == arrival_date` | `single` | `departure_date` | `departure_time` | `origin_place_id` |
+| `flight`、`train`、`ferry` | `arrival_date > departure_date` | `departure`、`arrival` | 各自使用 `departure_date`、`arrival_date` | 各自使用 `departure_time`、`arrival_time` | 各自使用 `origin_place_id`、`destination_place_id` |
+| `lodging` | 同日或跨日 | `check_in`、`check_out` | 各自使用 `check_in_date`、`check_out_date` | 各自使用 `check_in_time`、`check_out_time` | 两者都使用 `primary_place_id` |
+| `attraction`、`check_in_spot`、`experience` | 始终 | `single` | `date` | `arrival_time` | `primary_place_id` |
+| `breakfast`、`lunch`、`dinner`、`cafe`、`other_dining` | 始终 | `single` | `date` | `arrival_time` | `primary_place_id` |
+| `other` | 始终 | `single` | `date` | `time` | `primary_place_id` |
+
+- Transport 的 same-day/cross-day 判断只比较两端各自的 local calendar date，不做 UTC 或 timezone-normalized date 比较。同日 transport 的 arrival date/time 不写入 projection planned fields；标题与 enhanced Event metadata 仍须完整表达 origin → destination、arrival 和两端 timezone。
+- 上表中 pair 的顺序是产品语义的一部分：跨日 transport 固定为 `departure → arrival`，lodging 固定为 `check_in → check_out`；同日 lodging 仍生成两条。
+- M2.5 由 Event 生成的全部 projections 都固定 `planned_end=NULL`，没有例外。Projection 只表达 Event anchor；canonical arrival、check-out 与 duration facts 继续只保留在 Event details。
+- `duration_minutes` 不计算 `planned_end`，不改变 Day，不产生额外 projection，也不触发 rollover、truncate、wrap、warning 或 rejection。包括 `23:30:00 + 180 minutes` 及更大的合法正数在内，projection 仍只保存原 local `planned_start` 与空 `planned_end`。
+- 所有 `planned_start` 都原样使用 details 中的 local wall-clock `LocalTime`；不转换 UTC、不猜 timezone。Activity/dining 的 `arrival_time` 或 other 的 `time` 为空时，`planned_start=NULL`。
+- 对应 Place relation 为空不是错误，projection 的 `place_id` 保持为空；不得在 primary/origin/destination 之间 fallback、互换或猜测。
+- Event 任一必需 anchor date 超出 Trip 范围或缺少对应 Day 时，整体拒绝且不返回部分 projections；系统不自动扩展 Trip 日期。
+- M2.5 新 projection 只追加到对应 Day 尾部；任意位置插入和排序属于 M3。同一 Event mutation 对每个受影响 Day 的 `order_version` 至多递增一次。
 
 Transport 的 `departure_date` 和 `arrival_date` 是两端各自的当地日期，flight/train/ferry 使用同一 chronology contract。`origin_timezone` 与 `destination_timezone` 各自 independently optional；两者都存在、都缺失或只存在一个都可进入验证。`arrival_date < departure_date` 始终拒绝，不受 timezone 是否存在影响；timezone 非空时必须是合法 IANA name。
 
-任一 endpoint timezone 缺失时，不执行 absolute-instant comparison，也不根据 `(date, time)` tuple 或当地钟面大小推断实际先后；第一层 date ordering 通过后，同日 `arrival_time <= departure_time` 仍可保存。后续 projection preview 必须显示“时间顺序未验证” warning，即使当地钟面看似递增；该 warning 属于 projection integration，不由 05B details model 生成。
+任一 endpoint timezone 缺失时，不执行 absolute-instant comparison，也不根据 `(date, time)` tuple 或当地钟面大小推断实际先后；第一层 date ordering 通过后，同日 `arrival_time <= departure_time` 仍可保存。保存前的 projection preview 必须显示“时间顺序未验证” warning，即使当地钟面看似递增；该 user-visible warning 由 preview/service response 承载，不由 05B details model 或纯 projection descriptor 生成。
 
 两端 timezone 都存在时，每个 `(local date, local time, IANA timezone)` 必须恰好映射到一个真实 instant。Spring-forward gap 等 nonexistent local time 必须拒绝，不得 normalize、前移、后移或静默选 offset；fall-back overlap 等 ambiguous local time 也必须拒绝，schema v1 不引入 `fold` 或 explicit UTC offset，也不默认选择 `fold=0`/`fold=1`。只有两端都 unique-resolved 后才要求 `arrival_instant > departure_instant`；相等或更早都拒绝。允许 same-date、overnight、cross-date 与 multi-day，只要满足以上规则。任何路径都不得伪造 duration；05B details validation 也不生成 warning、projection 或 `time_mode`。
 
