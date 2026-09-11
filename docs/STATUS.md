@@ -1,7 +1,7 @@
 # TripTrack 项目状态
 
-- 当前日期：2026-08-25
-- 当前阶段：Iteration 1 — M0、M1、M2已完成并冻结；M2.5 planning/review gate、02、03、04A、04B、05A、pre-05B contract repair、05B、pre-05C contract repair、05C、pre-05D contract repair与05D均已提交并push。05D **COMPLETE**并冻结于`29daccbf76f6297d23cc219e8cbf0ff09a9b6bc2`。首次06 Frozen Contract Audit得到`Ready to implement — NO`、`Ready for docs repair — YES`且零文件变化；当前是pre-06 docs-only contract repair finding-fix step，awaiting narrow adversarial docs re-review，06 implementation **NOT STARTED**，07 **NOT STARTED**。
+- 当前日期：2026-08-26
+- 当前阶段：Iteration 1 — M0、M1、M2已完成并冻结；M2.5 planning/review gate、02、03、04A、04B、05A、pre-05B contract repair、05B、pre-05C contract repair、05C、pre-05D contract repair、05D与pre-06 contract checkpoint均已提交并push。M2.5-06 **COMPLETE**、full verify PASS，当前awaiting manual commit/push；07 **NOT STARTED**。
 - 当前迭代：Iteration 1
 - 当前分支：`iteration-1`
 - M2.5-01 planning 冻结提交：`81abb9f`
@@ -17,11 +17,12 @@
 - M2.5-05C implementation 冻结提交：`3e5b57677b04495bfea6eae6561723ef837c7191 feat: add activity dining and other event details`
 - Pre-05D TimeMode derivation contract 冻结提交：`750e1c9735da3ccc7299ab0f9e6618fabc35e129 docs: freeze 05D time mode derivation contract`
 - M2.5-05D TimeMode derivation 冻结提交、pre-06 authoritative local HEAD与`origin/iteration-1`：`29daccbf76f6297d23cc219e8cbf0ff09a9b6bc2 feat: derive event time mode`
+- Pre-06 pure event projection plan contract checkpoint、当前local HEAD与`origin/iteration-1`：`813f2dfa6310be744d53852b582e58222f585cbc docs: freeze pure event projection plan contract`
 - M0 基线提交：`f3fa5e7 chore: establish minimal application and verification baseline`
 - M1 基线提交：`1a53328 feat: add core itinerary persistence and read APIs`
 - M2 基线提交：`e6d2107 feat: complete and harden M2 Today itinerary CRUD`
-- Git 状态摘要：本pre-06 checkpoint从clean`iteration-1 @ 29daccbf76f6297d23cc219e8cbf0ff09a9b6bc2`开始，local HEAD与`origin/iteration-1`一致、divergence`0/0`，preflight `git diff --check` PASS。当前working tree只包含本checkpoint允许的六份docs修改，无staged、commit或push。
-- 数据文件状态：05C、pre-05D、05D及本pre-06 docs repair均未读取、连接、迁移或修改production/QA数据及WAL/SHM sidecar；本checkpoint不运行production smoke或任何测试。
+- Git 状态摘要：06从clean`iteration-1 @ 813f2dfa6310be744d53852b582e58222f585cbc`开始，local HEAD与`origin/iteration-1`一致、divergence`0/0`。full verify PASS后的STATUS-only closeout完成；当前awaiting manual commit/push，未执行Git写操作。
+- 数据文件状态：06未读取、连接、迁移或修改production/QA数据及WAL/SHM sidecar；full verify production smoke只使用isolated temporary SQLite database。
 - 冻结合同：M0、M1、M2、immutable `0001`—`0004`、canonical 时间与 UTC 格式、M1 九个 GET、M2 CRUD 路径与结构化错误响应均未改变。
 
 ## M2.5 当前状态
@@ -387,6 +388,15 @@
 - 本same-session fix只冻结07B derive/07C persist-only title layering、`include_extras=True` hints、无`__dict__`与exact`__slots__`机械门、trusted dataclass no-runtime-schema boundary、两组no-time duration cases和warning date-span dimension；findings尚未声明CLOSED，等待narrow adversarial docs re-review确认。本checkpoint不修改production code、tests、migrations、frontend、dependencies/locks或data，不创建0005，不运行pytest/Ruff/build/`./scripts/verify.sh`，不执行`git add/commit/push`；在narrow review/用户提交与新clean baseline之前不得开始06 implementation。
 - 本checkpoint允许的docs validation实际结果：`git diff --check` PASS；`git status --short --branch`、`git diff --stat`与`git diff --name-only`均确认working diff恰好是上述六份docs；`git ls-files --others --exclude-standard`为空；HEAD与`origin/iteration-1`仍为`29daccb`且divergence`0/0`；0001—0004 final SHA-256再次逐项匹配冻结值。
 
+### M2.5-06 — Pure Event Projection Plan
+
+- **COMPLETE，awaiting manual commit/push**：06从clean`iteration-1 @ 813f2dfa6310be744d53852b582e58222f585cbc docs: freeze pure event projection plan contract`开始；implementation、targeted verification、formal adversarial review、test-only finding closure、narrow re-review与full verify均已完成。当前HEAD与`origin/iteration-1`仍是该pre-06 contract checkpoint；06 implementation尚未commit或push，07 **NOT STARTED**。
+- Production新增`app.event_projections`，只定义frozen/slotted `ProjectionDescriptor`与`derive_projection_plan`。它对exact13 `EventDetails`纯推导ordered immutable descriptor tuple：Day mapping由caller提供，缺失required anchor Day为`ValueError`；Place `None`原样保留且无fallback；`TimeMode`唯一来自`derive_time_mode`；所有`planned_end=None`，duration不推导schedule；不含DB/API/`ItineraryItem`、title/warning、ID/`event_id`、position/`order_version`或reconciliation。
+- Final targeted verification：06 focused `138 passed`；05D regression `136 passed`；immutable 0003 + 0004 focused migration regression `214 passed`；Ruff `All checks passed!`。
+- Formal adversarial review初始为P0=0、P1=0、P2=2：九个Activity/Dining/Other branches的absent-time durability不完整，以及Activity/Other present-time duration的None/positive/large完整descriptor-tuple equivalence不完整。修复仅增强`backend/tests/unit/test_event_projection_plan.py`；narrow adversarial re-review确认P2-1、P2-2均CLOSED，new P0=0、P1=0、P2=0，结论为`PASS — M2.5-06 may proceed to full verify`。
+- Full `./scripts/verify.sh` 单次运行在macOS arm64上exit code 0：frontend lint PASS、typecheck PASS、tests 4 files/57 passed、production build PASS（Vite 8.1.5，20 modules）；backend lint PASS、unit `3275 passed`、API `70 passed`、static integration `58 passed`；same-origin production smoke 7/7 PASS（application/OpenAPI/health version consistency、startup frontend-ready snapshot与route boundaries、unknown `/api` route matrix、disabled Swagger OAuth redirect、verified Vite `/assets/` resources、built JS/CSS与missing-asset 404 boundary、isolated temporary SQLite database）。warnings：无；`All configured verification steps passed.`
+- 06 implementation scope仅为新增`backend/app/event_projections.py`与`backend/tests/unit/test_event_projection_plan.py`，再加本STATUS-only closeout；没有migration、API、DB、provider、frontend、dependency、lock或production/QA data changes。`0001`—`0004`保持immutable，未创建`0005`。
+
 ## M2 冻结记录
 
 `docs/PLAN_ITERATION_1.md` 的 M2“今日时间线 CRUD 纵向闭环”已完成代码、自动测试、定向 review 修复和 headless Chrome 宽度检查，并冻结于 `e6d2107`：
@@ -558,7 +568,7 @@
 
 ## 明确尚未实现
 
-- M2.5-05A Common Event Python models已提交并冻结于`e04873f`；05B transport/lodging details冻结于`34c28aa`；05C activity/dining/other details与完整`EventDetails`冻结于`3e5b576`；05D pure TimeMode derivation已提交并冻结于`29daccb`。06 pure projection plan只有本次docs contract repair，production module/test尚不存在且implementation未开始。后续Event API、complete role-set state machine、projection reconciliation、`event_managed` legacy API guard、category wizard和legacy/Event mixed timeline均未实现。AMap/manual Place provider业务逻辑、API和UI仍未实现。当前没有production Event writer，也没有实际创建projections。
+- M2.5-05A Common Event Python models已提交并冻结于`e04873f`；05B transport/lodging details冻结于`34c28aa`；05C activity/dining/other details与完整`EventDetails`冻结于`3e5b576`；05D pure TimeMode derivation已提交并冻结于`29daccb`。06 pure projection plan已complete并awaiting manual commit/push；后续Event API、complete role-set state machine、projection reconciliation、`event_managed` legacy API guard、category wizard和legacy/Event mixed timeline均未实现。AMap/manual Place provider业务逻辑、API和UI仍未实现。当前没有production Event writer，也没有实际创建projections。
 - M3 任意位置插入、触摸拖动、上移/下移、完整顺序提交和旧 `order_version` 冲突拒绝。
 - 跨日期移动及两日版本校验。
 - 状态修改、评分、体验备注和跳过原因流程；M2 只读取已有状态用于显示进度和下一站。
@@ -568,4 +578,4 @@
 
 ## 下一次会话唯一建议任务
 
-当前唯一下一动作是对上述P1-1/P2-1—P2-5 same-session fixes执行narrow adversarial docs re-review，并只验证六项closure及直接引入的新矛盾；当前不得声称findings CLOSED。只有narrow review P0/P1/P2=0、用户提交/push本docs repair且新session从clean baseline开始后，才可实施M2.5-06；不得开始07。建议本docs repair的Git commit message：`docs: freeze pure event projection plan contract`。Codex不执行Git写操作。
+当前唯一下一动作是用户在普通终端手动commit并push已完成的M2.5-06；预期commit scope恰为`backend/app/event_projections.py`、`backend/tests/unit/test_event_projection_plan.py`与`docs/STATUS.md`。建议commit message：`feat: add pure event projection plan`。commit/push后，后续session才从新的clean baseline开始M2.5-07 audit；当前不得开始07。Codex不执行Git写操作。
