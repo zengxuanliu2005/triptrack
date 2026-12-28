@@ -25,7 +25,8 @@ STATE = Path("/opt/.triptrack-updates")
 KEY = Path("/etc/triptrack-a/update-public-key")
 OPENSSL = "/usr/bin/openssl"
 RELEASES = "https://github.com/zengxuanliu2005/triptrack/releases/"
-HOSTS = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+API = "https://api.github.com/repos/zengxuanliu2005/triptrack/releases/"
+HOSTS = {"github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 LIMIT = 2 * 1024 * 1024
 MODULES = "budget candidate cases inbox model_job public_text review_job store tickets wake"
 FILES = {"check.py", "capture.schema.json", "expense.schema.json"} | {
@@ -85,17 +86,25 @@ def download(url, limit):
         host = parts.netloc
         require(parts.scheme == "https" and host in HOSTS and not parts.fragment
                 and "\\" not in url and all(32 < ord(c) < 127 for c in url)
-                and (host != "github.com" or url.startswith(RELEASES)), "拒绝非发布地址")
+                and (host != "github.com" or url.startswith(RELEASES))
+                and (host != "api.github.com" or (url.startswith(API)
+                     and re.fullmatch(r"(?:latest|assets/[1-9][0-9]{0,18})", url[len(API):]))), "拒绝非发布地址")
         path = parts.path + ("?" + parts.query if parts.query else "")
-        conn = http.client.HTTPSConnection(host, timeout=25)
+        conn = http.client.HTTPSConnection(host, timeout=12)
         try:
-            conn.request("GET", path, headers={"User-Agent": "TripTrack-Updater/1"})
+            headers = {"User-Agent": "TripTrack-Updater/1"}
+            if host == "api.github.com":
+                headers["Accept"] = ("application/octet-stream" if url.startswith(API+"assets/")
+                                     else "application/vnd.github+json")
+            conn.request("GET", path, headers=headers)
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308):
                 target = response.getheader("Location")
                 require(target, "下载重定向不完整")
                 url = urljoin(url, target)
                 continue
+            if response.status in (403, 408, 429, 500, 502, 503, 504):
+                raise ConnectionError("发布接口临时不可用")
             require(response.status == 200 and response.getheader("Content-Encoding", "identity")
                     == "identity", "无法下载发布文件")
             data = response.read(limit + 1)
@@ -127,11 +136,51 @@ def authenticate(raw, signature, key):
         require(result.returncode == 0, "发布清单签名无效")
 
 
+TRANSPORT_ERRORS = (TimeoutError, ConnectionError, socket.gaierror, http.client.IncompleteRead)
+
+
+def catalog():
+    # Discover a single tag for this run. Do not accept URLs from release metadata.
+    try:
+        raw = download(API + "latest", LIMIT)
+    except TRANSPORT_ERRORS:
+        return None, {}
+    meta = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    tag = meta.get("tag_name")
+    require(meta.get("draft") is False and meta.get("prerelease") is False and isinstance(tag,str)
+            and re.fullmatch(r"v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}-build\.[0-9]{1,10}", tag),
+            "发布元数据不是稳定版本")
+    ids = {}
+    for row in meta["assets"]:
+        if row.get("state") != "uploaded":
+            continue
+        name, number = row["name"], row["id"]
+        require(type(number) is int and 0 < number < 10**19 and name not in ids, "发布资产编号无效")
+        ids[name] = number
+    return tag, ids
+
+
+def sources(tag, ids, name):
+    if tag is None:
+        return (RELEASES + "latest/download/" + name,)
+    require(name in ids, "指定版本缺少发布文件")
+    return (RELEASES + f"download/{tag}/{name}", API + f"assets/{ids[name]}")
+
+
+def fetch(urls, limit):
+    try:
+        return download(urls[0], limit)
+    except TRANSPORT_ERRORS:
+        if len(urls) < 2:
+            raise
+        return download(urls[1], limit)
+
+
 def latest():
-    prefix = RELEASES + "latest/download/TripTrack-update."
     key = read_file(KEY)
-    raw = download(prefix + "json", 65536)
-    authenticate(raw, download(prefix + "sig", 256), key)
+    selected, ids = catalog()
+    raw = fetch(sources(selected, ids, "TripTrack-update.json"), 65536)
+    authenticate(raw, fetch(sources(selected, ids, "TripTrack-update.sig"), 256), key)
     obj = json.loads(raw.decode("utf8"), object_pairs_hook=unique)
     require(type(obj["format"]) is int and obj["format"] == 1 and obj["product"] == "TripTrack",
             "不支持的发布清单")
@@ -140,13 +189,15 @@ def latest():
             and type(build) is int and 16 <= build <= 2147483647
             and parts(version) >= (0, 8, 2), "无效或过早的发布版本")
     tag = f"v{version}-build.{build}"
+    require(selected is None or selected == tag, "签名清单与发布标签不一致")
     name = f"TripTrack-Server-{version}-{build}.zip"
     asset = obj["assets"]["server"]
     require(obj["tag"] == tag and asset["name"] == name and type(asset["size"]) is int
             and 0 < asset["size"] <= LIMIT and re.fullmatch("[0-9a-f]{64}", asset["sha256"]),
             "服务器制品与版本不符")
     release = {"version": version, "build": build, "sha256": asset["sha256"]}
-    return release, asset, RELEASES + "download/" + tag + "/" + name
+    urls = sources(tag, ids, name) if selected else (RELEASES + "download/" + tag + "/" + name,)
+    return release, asset, urls
 
 
 def parts(version):
@@ -323,7 +374,7 @@ def run(action):
         activate(state, target, state["high"], rollback=True)
         return "已回退至 " + label(target["release"])
 
-    release, asset, url = latest()
+    release, asset, urls = latest()
     high = state["high"]
     if high:
         require(release == high or (release["build"] > high["build"]
@@ -336,7 +387,7 @@ def run(action):
     if action == "check":
         return f"当前 {label(current)}，可更新至 {label(release)}"
     require(action == "update", "未知操作")
-    files = unpack(download(url, asset["size"]), asset)
+    files = unpack(fetch(urls, asset["size"]), asset)
     health(False)
     if not os.path.lexists(path):
         save(state)

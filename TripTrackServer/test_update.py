@@ -57,12 +57,12 @@ class UpdateTests(unittest.TestCase):
             local.chmod(0o700)
         self.original = u.snapshot(u.ROOT)
         self.actions = []
-        self.fail = False
+        self.fail_restart = False
 
     def restarts(self, restart):
         self.actions.append(restart)
-        if self.fail and restart:
-            self.fail = False
+        if self.fail_restart and restart:
+            self.fail_restart = False
             raise OSError("test")
 
     def signed(self, build=16, version="0.8.2", data=None, name=None):
@@ -83,11 +83,57 @@ class UpdateTests(unittest.TestCase):
             public = openssl("pkey", "-in", "throwaway", "-pubout", "-outform", "DER")
             u.KEY.write_bytes(base64.b64encode(public[-32:]) + b"\n")
         sig = openssl("pkeyutl", "-sign", "-rawin", "-inkey", "throwaway", "-in", "raw")
-        prefix = u.RELEASES + "latest/download/TripTrack-update."
+        prefix = u.RELEASES + f"download/{fields['tag']}/TripTrack-update."
         self.manifest = prefix + "json"
         self.asset = u.RELEASES + f"download/{fields['tag']}/{fields['assets']['server']['name']}"
         self.downloads = {self.manifest: raw, prefix + "sig": base64.b64encode(sig) + b"\n",
                           self.asset: data}
+        self.api = "https://api.github.com/repos/zengxuanliu2005/triptrack/releases/"
+        self.metadata = self.api + "latest"
+        self.downloads[self.metadata] = json.dumps(dict(
+            tag_name=fields["tag"], draft=False, prerelease=False,
+            assets=[dict(id=n, name=url.rsplit("/", 1)[-1], state="uploaded")
+                    for n, url in enumerate(self.downloads, 100)])).encode()
+
+    def test_official_asset_api_on_versioned_timeout(self):
+        self.signed()
+        requests = []
+        def fetch(url, limit):
+            requests.append(url)
+            self.assertNotIn("latest/download/", url)
+            if url == self.metadata:
+                return self.downloads[url]
+            if url.startswith(u.RELEASES):
+                raise TimeoutError()
+            return list(self.downloads.values())[int(url.rsplit("/",1)[1]) - 100]
+        with patch.object(u, "download", side_effect=fetch):
+            self.assertIn("16", u.locked("update"))
+        self.assertEqual(requests[::2][1:], [self.api + "assets/" + str(i) for i in (100,101,102)])
+        self.assertEqual(self.actions, [False,True])
+
+    def test_metadata_outage_falls_back_to_verified_legacy_entry(self):
+        self.signed()
+        def fetch(url, limit):
+            if url == self.metadata:
+                raise TimeoutError()
+            return self.downloads[url.replace("latest/download/", "download/v0.8.2-build.16/")]
+        with patch.object(u, "download", side_effect=fetch):
+            self.assertIn("16", u.locked("update"))
+
+    def test_bad_metadata_cannot_choose_another_host_or_build(self):
+        for overrides in ({"tag_name":"v0.8.2-build.17"}, {"draft":True}, {"prerelease":True},
+                          {"tag_name":"../invalid"}, {"assets":[]}):
+            self.signed()
+            data = json.loads(self.downloads[self.metadata])
+            data.update(overrides)
+            self.downloads[self.metadata] = json.dumps(data).encode()
+            # A different tag may serve the old, correctly signed files.
+            for url, blob in list(self.downloads.items()):
+                if url.startswith(u.RELEASES):
+                    self.downloads[url.replace("v0.8.2-build.16", data["tag_name"])] = blob
+            with self.assertRaises(u.Refused):
+                self.run_cli("update")
+        self.assertFalse(self.actions)
 
     def run_cli(self, action):
         with patch.object(u, "download", side_effect=lambda url, _: self.downloads[url]):
@@ -250,7 +296,7 @@ for key in inbox.CASES[4:]:
 
     def test_failed_service_restores_old_code(self):
         self.signed()
-        self.fail = True
+        self.fail_restart = True
         with self.assertRaisesRegex(u.Refused, "已恢复"):
             self.run_cli("update")
         self.assertEqual(self.actions, [False, True, True])

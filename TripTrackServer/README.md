@@ -13,6 +13,12 @@ sudo triptrack-update update
 
 `check` 只取清单和签名。直接执行 `update` 也会检查，已是最新版时只复核本地状态。下载或验签失败会保留当前版本。使用 `sudo triptrack-update rollback` 离线回到上次切换前的代码。启动检查失败会自动回退。如果显示切换中断，先执行 `rollback` 恢复中断前状态，再重新检查。回退不会降低已接受的最高版本和构建号。
 
+## GitHub 连通性
+
+更新器先向 [GitHub 官方 API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 获取最新稳定标签，一次运行固定同一版本。优先下载指定版本的文件。遇到连接超时、限流或服务临时故障时，改用 [GitHub 资产 API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) 获取同一文件。元数据请求本身不可用时保留 `latest/download` 路径。无需第三方镜像，不传账号或仓库令牌。
+
+两条下载路径都要求本机公钥验签、标签一致、包长和 SHA-256 匹配。校验失败立即停止，不换源重试。若所有官方入口都不可用，保留现有版本。Build 16 标签内首次发布的引导工具仍使用旧入口，安装更新命令请使用包含备用路径的最新主分支，并独立核实来源。接收器发行 ZIP 和原签名保持不变。
+
 ## 首次配置更新器
 
 先通过可信管理通道独立核对更新器和签名公钥，确认接收器位于 `/opt/triptrack-a`，配置目录已存在且归 root 所有。在可信源码根目录运行一次，不要重跑接收器首次安装脚本。
