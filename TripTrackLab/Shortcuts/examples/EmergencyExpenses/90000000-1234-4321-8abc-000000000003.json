@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "recordId": "90000000-1234-4321-8abc-000000000003",
+  "occurredAt": "2026-12-28T00:00:02+03:00",
+  "utcOffset": "+03:00",
+  "currency": "KWD",
+  "amountMinor": 1005,
+  "amountText": "1.005",
+  "category": "餐饮",
+  "memo": "合成 \"夜宵\"",
+  "payerHint": "测试甲"
+}

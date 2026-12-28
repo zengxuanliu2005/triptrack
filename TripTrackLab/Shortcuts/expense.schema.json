@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TripTrack EmergencyExpenses v1 · draft only",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "recordId", "occurredAt", "utcOffset", "currency", "amountMinor", "amountText", "category"],
+  "properties": {
+    "version": {"const": 1},
+    "recordId": {"type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"},
+    "tripId": {"type": "string", "format": "uuid"},
+    "occurredAt": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-]([01][0-9]|2[0-3]):[0-5][0-9]$"},
+    "utcOffset": {"type": "string", "pattern": "^[+-]([01][0-9]|2[0-3]):[0-5][0-9]$"},
+    "currency": {"enum": ["CNY","HKD","MOP","TWD","USD","JPY","KRW","EUR","GBP","CHF","CAD","AUD","NZD","MYR","SGD","THB","IDR","VND","INR","AED","BHD","KWD"]},
+    "amountMinor": {"type": "integer", "minimum": 1, "maximum": 999999999999},
+    "amountText": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,3})?$", "maxLength": 16},
+    "category": {"enum": ["餐饮","交通","门票","住宿","购物","停车","娱乐","其他"]},
+    "memo": {"type": "string", "maxLength": 1000},
+    "payerHint": {"type": "string", "maxLength": 500}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"currency": {"enum": ["JPY","KRW","VND"]}}},
+      "then": {"properties": {"amountText": {"pattern": "^[0-9]+$"}}},
+      "else": {
+        "if": {"properties": {"currency": {"enum": ["BHD","KWD"]}}},
+        "else": {"properties": {"amountText": {"pattern": "^[0-9]+(\\.[0-9]{1,2})?$"}}}
+      }
+    }
+  ]
+}

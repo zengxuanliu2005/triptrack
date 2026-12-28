@@ -1,0 +1,112 @@
+[
+  {
+    "day": 1,
+    "kind": "place",
+    "name": "清水寺",
+    "city": "京都",
+    "category": "寺社",
+    "duration": 90,
+    "evidence": "从东山一带开始，预留参观时间。",
+    "url": "https://www.japan-guide.com/e/e3901.html"
+  },
+  {
+    "day": 1,
+    "kind": "place",
+    "name": "八坂神社",
+    "city": "京都",
+    "category": "寺社",
+    "duration": 45,
+    "evidence": "和祇园安排在同一天。",
+    "url": "https://www.japan-guide.com/e/e3903.html"
+  },
+  {
+    "day": 1,
+    "kind": "place",
+    "name": "祇园",
+    "city": "京都",
+    "category": "街区",
+    "duration": 90,
+    "evidence": "留出步行时间，选择公共街道。",
+    "url": "https://www.japan-guide.com/e/e3902.html"
+  },
+  {
+    "day": 2,
+    "kind": "place",
+    "name": "伏见稻荷大社",
+    "city": "京都",
+    "category": "寺社",
+    "duration": 150,
+    "evidence": "上山时间按体力调整。",
+    "url": "https://www.japan-guide.com/e/e3915.html"
+  },
+  {
+    "day": 3,
+    "kind": "place",
+    "name": "岚山",
+    "city": "京都",
+    "category": "自然",
+    "duration": 180,
+    "evidence": "沿河慢走。",
+    "url": "https://www.japan-guide.com/e/e3912.html"
+  },
+  {
+    "day": 4,
+    "kind": "place",
+    "name": "兴福寺",
+    "city": "奈良",
+    "category": "寺社",
+    "duration": 60,
+    "evidence": "奈良日的第一站。",
+    "url": "https://www.japan-guide.com/e/e4101.html"
+  },
+  {
+    "day": 4,
+    "kind": "place",
+    "name": "东大寺",
+    "city": "奈良",
+    "category": "寺社",
+    "duration": 90,
+    "evidence": "确认参观区域和入口。",
+    "url": "https://www.japan-guide.com/e/e4100.html"
+  },
+  {
+    "day": 4,
+    "kind": "place",
+    "name": "春日大社",
+    "city": "奈良",
+    "category": "寺社",
+    "duration": 75,
+    "evidence": "预留返回车站的时间。",
+    "url": "https://www.japan-guide.com/e/e4102.html"
+  },
+  {
+    "day": 5,
+    "kind": "place",
+    "name": "大阪城",
+    "city": "大阪",
+    "category": "公园",
+    "duration": 150,
+    "evidence": "分别考虑公园和天守阁。",
+    "url": "https://www.japan-guide.com/e/e4000.html"
+  },
+  {
+    "day": 6,
+    "kind": "place",
+    "name": "梅田蓝天大厦",
+    "city": "大阪",
+    "category": "观景",
+    "duration": 75,
+    "evidence": "出发前核对展望台开放情况。",
+    "url": "https://www.japan-guide.com/e/e4002.html"
+  },
+  {
+    "day": 7,
+    "kind": "place",
+    "name": "难波",
+    "city": "大阪",
+    "category": "街区",
+    "duration": 120,
+    "evidence": "最后一天保留购物时间。",
+    "url": "https://www.japan-guide.com/e/e4001.html"
+  }
+]
